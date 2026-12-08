@@ -367,7 +367,7 @@ mod identity_tests {
     fn only_root_the_account_and_nobody_are_listed() {
         let (passwd, group) = identity_files(4321, 4321);
         let nomes: Vec<&str> = passwd.lines().filter_map(|l| l.split(':').next()).collect();
-        assert_eq!(nomes.len(), 3, "{passwd}");
+        assert_eq!(nomes.len(), 3, "{nomes:?}");
         assert_eq!(nomes[0], "root");
         assert_eq!(nomes[2], "nobody");
         assert!(passwd.contains(":4321:4321:"));

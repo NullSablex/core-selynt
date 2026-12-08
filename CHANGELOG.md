@@ -9,6 +9,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ### Security
 
+**`serde_json` com duas vulnerabilidades**
+- A 1.0.154 tinha RUSTSEC-2026-0650 (ler `Value` de entrada não confiável pode
+  estourar a pilha) e RUSTSEC-2026-0649 (`RawValue` vindo de `Map` pula a
+  validação). O core lê JSON de arquivos que a conta controla, como o
+  `package.json`. Atualizado para a 1.0.157
+
 **App isolado lia a lista de todas as contas do servidor**
 - O sandbox monta o `/etc` inteiro, só leitura, porque o runtime precisa dele
   para DNS e certificados — e com ele vinham `/etc/passwd` e `/etc/group`, o
