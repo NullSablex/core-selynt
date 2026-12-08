@@ -9,6 +9,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ### Security
 
+**App isolado lia a lista de todas as contas do servidor**
+- O sandbox monta o `/etc` inteiro, só leitura, porque o runtime precisa dele
+  para DNS e certificados — e com ele vinham `/etc/passwd` e `/etc/group`, o
+  mapa que um app invadido usaria para escolher o próximo alvo
+- O app passa a ver só root, a própria conta e nobody: o bubblewrap recebe
+  versões filtradas por `--ro-bind-data`, montadas por cima. A conta vem do
+  dono do diretório da aplicação, e os nomes, do sistema. Vale para apps e
+  para jobs npm
+
 **Aplicações sem nenhum limite de CPU**
 - Só a memória era limitada: o controle de CPU nem estava ativo no
   `selynt.slice`, e um app — o caso típico é um app invadido minerando —
