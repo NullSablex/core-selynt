@@ -109,6 +109,7 @@ pub fn wrap_command_with(bwrap: &str, cmd: &Command, app_dir: &Path) -> Command 
             run.arg("--ro-bind").arg(p).arg(p);
         }
     }
+    hide_other_accounts(&mut run, app_dir);
     run.arg("--bind").arg(app_dir).arg(app_dir);
     run.arg("--proc")
         .arg("/proc")
@@ -143,6 +144,73 @@ pub fn wrap_command_with(bwrap: &str, cmd: &Command, app_dir: &Path) -> Command 
     run
 }
 
+/// O `/etc/passwd` e o `/etc/group` que o app enxerga: só root, nobody e a
+/// própria conta.
+///
+/// O `/etc` entra inteiro e só leitura — o runtime precisa dele para DNS e
+/// certificados —, e com ele vinha a lista de todas as contas do servidor:
+/// o mapa que um app invadido usaria para escolher o próximo alvo. A conta é a
+/// dona do diretório da aplicação; nomes vêm do sistema, não do chamador.
+fn identity_files(uid: u32, gid: u32) -> (String, String) {
+    let nome = crate::sys::auth::lookup_uid(uid).unwrap_or_else(|| uid.to_string());
+    let home = crate::sys::auth::lookup_home(&nome).unwrap_or_else(|| "/".to_string());
+    let grupo = group_name(gid).unwrap_or_else(|| nome.clone());
+    let passwd = format!(
+        "root:x:0:0:root:/root:/sbin/nologin\n\
+         {nome}:x:{uid}:{gid}::{home}:/bin/sh\n\
+         nobody:x:65534:65534:nobody:/:/sbin/nologin\n"
+    );
+    let group = format!("root:x:0:\n{grupo}:x:{gid}:\nnobody:x:65534:\n");
+    (passwd, group)
+}
+
+fn group_name(gid: u32) -> Option<String> {
+    let content = std::fs::read_to_string("/etc/group").ok()?;
+    content.lines().find_map(|l| {
+        let mut f = l.split(':');
+        let nome = f.next()?;
+        f.next()?;
+        (f.next()?.parse::<u32>().ok()? == gid).then(|| nome.to_string())
+    })
+}
+
+/// Entrega um texto ao bwrap por um pipe, como arquivo só leitura no destino.
+///
+/// O conteúdo cabe no buffer do pipe (poucas linhas), então é escrito antes de
+/// o processo nascer. O lado de leitura fica aberto e herdável: é ele que o
+/// bwrap lê pelo número; morre junto com este processo, que é de vida curta.
+fn bind_data(run: &mut Command, data: &str, dest: &str) -> bool {
+    use std::io::Write as _;
+    use std::os::fd::IntoRawFd;
+    let Ok((leitura, escrita)) = nix::unistd::pipe() else {
+        return false;
+    };
+    if std::fs::File::from(escrita)
+        .write_all(data.as_bytes())
+        .is_err()
+    {
+        return false;
+    }
+    let flags = nix::fcntl::FdFlag::empty();
+    if nix::fcntl::fcntl(&leitura, nix::fcntl::FcntlArg::F_SETFD(flags)).is_err() {
+        return false;
+    }
+    let fd = leitura.into_raw_fd();
+    run.arg("--ro-bind-data").arg(fd.to_string()).arg(dest);
+    true
+}
+
+/// Esconde do app as outras contas do servidor (ver [`identity_files`]).
+fn hide_other_accounts(run: &mut Command, app_dir: &Path) {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(m) = std::fs::metadata(app_dir) else {
+        return;
+    };
+    let (passwd, group) = identity_files(m.uid(), m.gid());
+    bind_data(run, &passwd, "/etc/passwd");
+    bind_data(run, &group, "/etc/group");
+}
+
 /// Builds the wrapped command from a given `bwrap` path.
 ///
 /// Split from [`wrap`] so the argument assembly can be tested without the
@@ -157,6 +225,7 @@ fn wrap_with(bwrap: &str, cmd: &Command, app_dir: &Path, socket_dir: &Path) -> C
             run.arg("--ro-bind").arg(p).arg(p);
         }
     }
+    hide_other_accounts(&mut run, app_dir);
 
     run.arg("--bind").arg(app_dir).arg(app_dir);
     run.arg("--bind").arg(socket_dir).arg(socket_dir);
@@ -286,5 +355,22 @@ mod tests {
         assert_eq!(reason_for(true, false), "errors.sandbox_no_userns");
         // Both present: unavailability has some other cause.
         assert_eq!(reason_for(true, true), "errors.sandbox_unavailable");
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::identity_files;
+
+    /// Só root, a conta e nobody: nenhuma outra conta do servidor aparece.
+    #[test]
+    fn only_root_the_account_and_nobody_are_listed() {
+        let (passwd, group) = identity_files(4321, 4321);
+        let nomes: Vec<&str> = passwd.lines().filter_map(|l| l.split(':').next()).collect();
+        assert_eq!(nomes.len(), 3, "{nomes:?}");
+        assert_eq!(nomes[0], "root");
+        assert_eq!(nomes[2], "nobody");
+        assert!(passwd.contains(":4321:4321:"));
+        assert_eq!(group.lines().count(), 3);
     }
 }
