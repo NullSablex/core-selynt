@@ -1,0 +1,274 @@
+{
+  "$comment": "Lido pelo .github/labeler.py; um push aqui sincroniza os rótulos.",
+  "labels": [
+    {
+      "name": "bug",
+      "color": "d73a4a",
+      "description": "Algo não funciona como documentado",
+      "aliases": [
+        "fix"
+      ]
+    },
+    {
+      "name": "enhancement",
+      "color": "a2eeef",
+      "description": "Recurso novo ou melhoria",
+      "aliases": [
+        "feat"
+      ]
+    },
+    {
+      "name": "documentation",
+      "color": "0075ca",
+      "description": "Documentação",
+      "aliases": [
+        "docs"
+      ]
+    },
+    {
+      "name": "dependencies",
+      "color": "0366d6",
+      "description": "Atualização de dependência ou toolchain",
+      "aliases": [
+        "deps"
+      ]
+    },
+    {
+      "name": "security",
+      "color": "b60205",
+      "description": "Alerta ou correção de segurança"
+    },
+    {
+      "name": "breaking",
+      "color": "d93f0b",
+      "description": "Mudança incompatível",
+      "aliases": [
+        "major",
+        "breaking-change"
+      ]
+    },
+    {
+      "name": "ci",
+      "color": "1d76db",
+      "description": "CI, workflows e automação do repositório"
+    },
+    {
+      "name": "build",
+      "color": "c5def5",
+      "description": "Scripts de build, empacotamento e release"
+    },
+    {
+      "name": "refactor",
+      "color": "fbca04",
+      "description": "Refatoração sem mudança de comportamento"
+    },
+    {
+      "name": "performance",
+      "color": "f9d0c4",
+      "description": "Desempenho",
+      "aliases": [
+        "perf"
+      ]
+    },
+    {
+      "name": "tests",
+      "color": "bfd4f2",
+      "description": "Testes",
+      "aliases": [
+        "test"
+      ]
+    },
+    {
+      "name": "chore",
+      "color": "fef2c0",
+      "description": "Manutenção interna"
+    },
+    {
+      "name": "triage",
+      "color": "ededed",
+      "description": "Aguardando análise de um mantenedor"
+    },
+    {
+      "name": "area: lifecycle",
+      "color": "5319e7",
+      "description": "Área: Ciclo de vida da aplicação (start, stop, restart)"
+    },
+    {
+      "name": "area: isolation",
+      "color": "5319e7",
+      "description": "Área: Isolamento ou cota de memória"
+    },
+    {
+      "name": "area: webserver",
+      "color": "5319e7",
+      "description": "Área: Proxy e servidor web"
+    },
+    {
+      "name": "area: runtimes",
+      "color": "5319e7",
+      "description": "Área: Detecção de runtime ou versão do Node"
+    },
+    {
+      "name": "area: install",
+      "color": "5319e7",
+      "description": "Área: Instalação, atualização ou diagnóstico"
+    }
+  ],
+  "types": {
+    "feat": "enhancement",
+    "fix": "bug",
+    "docs": "documentation",
+    "ci": "ci",
+    "build": "build",
+    "refactor": "refactor",
+    "perf": "performance",
+    "test": "tests",
+    "chore": "chore",
+    "style": "chore",
+    "revert": "chore"
+  },
+  "rules": [
+    {
+      "labels": [
+        "security",
+        "dependencies"
+      ],
+      "title": [
+        "^(RUSTSEC|GHSA|CVE)-"
+      ]
+    },
+    {
+      "labels": [
+        "documentation"
+      ],
+      "paths": [
+        "^docs/",
+        "\\.md$",
+        "^zensical\\.toml$"
+      ]
+    },
+    {
+      "labels": [
+        "ci"
+      ],
+      "paths": [
+        "^\\.github/"
+      ]
+    },
+    {
+      "labels": [
+        "dependencies"
+      ],
+      "paths": [
+        "(^|/)Cargo\\.lock$",
+        "(^|/)package-lock\\.json$",
+        "^requirements-docs\\.txt$",
+        "^rust-toolchain\\.toml$"
+      ]
+    },
+    {
+      "labels": [
+        "tests"
+      ],
+      "paths": [
+        "(^|/)tests?/",
+        "(^|/)tests?\\.rs$",
+        "\\.test\\.ts$"
+      ]
+    },
+    {
+      "labels": [
+        "security"
+      ],
+      "paths": [
+        "^SECURITY\\.md$",
+        "^src/sys/auth\\.rs$",
+        "^src/limits/"
+      ]
+    }
+  ],
+  "area_question": [
+    "Área"
+  ],
+  "areas": [
+    {
+      "label": "area: lifecycle",
+      "options": [
+        "Ciclo de vida da aplicação (start, stop, restart)",
+        "Ciclo de vida da aplicação"
+      ],
+      "paths": [
+        "^src/(app|runtime/)"
+      ],
+      "keywords": [
+        "\\bstart\\b",
+        "\\bstop\\b",
+        "restart",
+        "ciclo"
+      ]
+    },
+    {
+      "label": "area: isolation",
+      "options": [
+        "Isolamento ou cota de memória",
+        "Isolamento ou cota"
+      ],
+      "paths": [
+        "^src/(limits|sys)/"
+      ],
+      "keywords": [
+        "isola",
+        "\\bcota\\b",
+        "sandbox",
+        "mem[oó]ria"
+      ]
+    },
+    {
+      "label": "area: webserver",
+      "options": [
+        "Proxy e servidor web"
+      ],
+      "paths": [
+        "^src/webserver/"
+      ],
+      "keywords": [
+        "proxy",
+        "litespeed",
+        "apache",
+        "nginx"
+      ]
+    },
+    {
+      "label": "area: runtimes",
+      "options": [
+        "Detecção de runtime ou versão do Node",
+        "Runtimes e versões"
+      ],
+      "paths": [
+        "^src/runtime/",
+        "^src/plan\\.rs$"
+      ],
+      "keywords": [
+        "\\bnode\\b",
+        "runtime",
+        "vers[aã]o"
+      ]
+    },
+    {
+      "label": "area: install",
+      "options": [
+        "Instalação, atualização ou diagnóstico",
+        "Instalação e diagnóstico"
+      ],
+      "paths": [
+        "^src/(install|admin)/",
+        "^src/main\\.rs$"
+      ],
+      "keywords": [
+        "instala",
+        "atualiza",
+        "diagn"
+      ]
+    }
+  ]
+}
