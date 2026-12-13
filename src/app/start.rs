@@ -347,18 +347,35 @@ fn spawn_app(
     let cwd_path = PathBuf::from(&meta.cwd);
     let (stdout_file, stderr_file) = open_log_files(&cwd_path, name);
 
-    let env_vars = load_env_file(&cwd_path);
     let entry_path = cwd_path.join(&meta.entry);
     let socket_str = socket_path.to_string_lossy().to_string();
+    // Read as the account: `.env` is its file, and this process may still be root.
+    let account = scope.map_or_else(
+        || {
+            (
+                nix::unistd::getuid().as_raw(),
+                nix::unistd::getgid().as_raw(),
+            )
+        },
+        |(_, u, g)| (u, g),
+    );
+    let panel_vars = [
+        ("SELYNT_SOCKET", socket_str.as_str()),
+        ("SELYNT_HOST", meta.host.as_str()),
+    ];
+    let env_vars = super::dotenv::load(&cwd_path, account.0, account.1, &panel_vars);
 
     ensure_socket_dir(socket_path, scope);
 
     let cmd = build_command(meta, &entry_path);
 
     let mut cmd = apply_sandbox(cmd, isolated, &cwd_path, socket_path, sockets);
-    cmd.env("SELYNT_SOCKET", &socket_str);
-    cmd.env("SELYNT_HOST", &meta.host);
     for (k, v) in &env_vars {
+        cmd.env(k, v);
+    }
+    // After `.env`, so these always win: redefined there, `SELYNT_SOCKET` would
+    // make the app listen where the proxy never looks.
+    for (k, v) in panel_vars {
         cmd.env(k, v);
     }
 
@@ -398,21 +415,6 @@ fn spawn_app(
     let pid = child.id();
     debug(format!("spawned '{name}' PID={pid}"));
     pid
-}
-
-fn load_env_file(cwd: &Path) -> Vec<(String, String)> {
-    let env_file = cwd.join(".env");
-    if !env_file.exists() {
-        return Vec::new();
-    }
-    std::fs::read_to_string(&env_file)
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| {
-            l.split_once('=')
-                .map(|(k, v)| (k.to_string(), v.to_string()))
-        })
-        .collect()
 }
 
 fn build_command(meta: &AppMeta, entry_path: &Path) -> Command {

@@ -9,6 +9,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ### Security
 
+**`.env` lido como root entregava ao app arquivos só do root**
+- O app é lançado no lado root, e o `.env` era lido ali, seguindo link: uma
+  conta que trocasse o próprio `.env` por um link para um arquivo só do root
+  no formato `chave=valor` (um `.my.cnf`, por exemplo) recebia o conteúdo nas
+  variáveis do app. Reproduzido em produção com um arquivo de isca em `/root`
+- O `.env` passa a ser lido por um processo que é a conta — uid, gid e
+  nenhum grupo suplementar. Trocar só o fsuid não bastava: o processo root
+  mantém os grupos de quem o chamou, e foi pelo grupo `root` que `/root`
+  ainda abria
+
 **`serde_json` com duas vulnerabilidades**
 - A 1.0.154 tinha RUSTSEC-2026-0650 (ler `Value` de entrada não confiável pode
   estourar a pilha) e RUSTSEC-2026-0649 (`RawValue` vindo de `Map` pula a
@@ -346,6 +356,17 @@ com o modo anterior, para a interface poder avisar quais precisam reiniciar.
 ---
 
 ### Fixed
+
+**`${VAR}` no `.env` chegava ao app ao pé da letra**
+- `API_SOCKET=${SELYNT_SOCKET}` dava ao app a string `${SELYNT_SOCKET}`, que
+  ele usava como caminho relativo — e criava um socket com esse nome na pasta
+  da aplicação. O leitor só cortava a linha no primeiro `=`
+- O `.env` passa a ser lido como as bibliotecas `dotenv` o leem: comentários,
+  `export`, aspas simples (literal) e duplas (com escapes), e `${VAR}`,
+  `$VAR` e `${VAR:-padrão}`. As referências enxergam só o que veio antes no
+  arquivo e as variáveis do painel, nunca o ambiente de quem chamou o painel
+- `SELYNT_SOCKET` e `SELYNT_HOST` passam a valer sempre: redefinidos no
+  `.env`, faziam o app escutar onde o proxy não procura
 
 **Sockets do DirectAdmin e do servidor web alcançáveis de dentro do sandbox**
 - O sandbox monta `/usr` inteiro, e com ele vinham `/usr/local/directadmin` e
