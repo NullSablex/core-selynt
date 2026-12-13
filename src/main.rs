@@ -262,6 +262,26 @@ enum AdminCommands {
         #[arg(long, action = clap::ArgAction::Set)]
         ignore_scripts: bool,
     },
+    /// Lists every listening socket on the server, classified: which reach
+    /// isolated apps, which are always refused and why, which could be added.
+    /// Server administrator only.
+    Sockets,
+    /// Lets isolated apps reach a server-wide socket. Refused when the socket is
+    /// served by root, is on the fixed list, or nothing listens on it.
+    SocketAllow {
+        /// Absolute path of the socket.
+        path: String,
+    },
+    /// Keeps a socket out of isolated apps, whatever its origin.
+    SocketDeny {
+        /// Absolute path of the socket.
+        path: String,
+    },
+    /// Returns a socket to its default (drops it from both lists).
+    SocketReset {
+        /// Absolute path of the socket.
+        path: String,
+    },
     /// Runs the proxy-stack diagnostic and returns its report.
     Diagnose,
     /// Persists the plugin-wide default panel language.
@@ -411,12 +431,16 @@ fn main() {
         cli.command,
         Commands::Admin {
             command: AdminCommands::SaveNpmPolicy { .. }
+                | AdminCommands::Sockets
+                | AdminCommands::SocketAllow { .. }
+                | AdminCommands::SocketDeny { .. }
+                | AdminCommands::SocketReset { .. }
         }
     ) && !sys::auth::caller_is_server_admin()
     {
         system_error(
             "server_admin_required",
-            "only the server administrator changes the npm policy",
+            "only the server administrator changes server-wide policy",
         );
     }
 

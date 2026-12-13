@@ -110,10 +110,11 @@ fn build_command(
     script: &str,
     args: &[String],
     ignore_scripts: bool,
+    sockets: &[crate::limits::sockets::Granted],
 ) -> Command {
     let inner = build_inner(meta, kind, script, args, ignore_scripts);
     let cwd = PathBuf::from(&meta.cwd);
-    crate::limits::sandbox::wrap_command(&inner, &cwd)
+    crate::limits::sandbox::wrap_command(&inner, &cwd, sockets)
 }
 
 /// Monta o comando npm em si, antes do confinamento.
@@ -431,6 +432,7 @@ pub fn cmd_job_exec(
     args_raw: &str,
     uid: u32,
     gid: u32,
+    sockets: &[crate::limits::sockets::Granted],
     dbg: Option<&Value>,
 ) -> ! {
     let esperado = format!("0::{}", job_cgroup(username, app));
@@ -466,6 +468,7 @@ pub fn cmd_job_exec(
         &req.script,
         &req.args,
         req.policy.ignore_scripts,
+        sockets,
     );
     let (code, timed_out) = run_to_completion(cmd, &paths.log);
     record_outcome(
@@ -938,6 +941,7 @@ mod tests {
             "/opt/bwrap",
             &inner,
             std::path::Path::new("/home/bob/apps/api"),
+            &[],
         );
         let a = args_of(&c);
         assert!(

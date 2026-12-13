@@ -45,6 +45,10 @@ admin version                        Binary version
 admin list                           Apps from all users
 admin detect-nodes                   Detect runtimes installed on the system
 admin save-node-versions <idx...>    Save selected versions by index
+admin sockets                        Server sockets, and which ones isolated apps reach
+admin socket-allow <path>            Allow a server-wide socket (refused if served by root)
+admin socket-deny <path>             Keep a socket out of isolated apps, any origin
+admin socket-reset <path>            Return a socket to its default
 ```
 
 ## Behavior by app type
