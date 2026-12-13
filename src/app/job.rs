@@ -872,6 +872,7 @@ mod tests {
             node_version: "/usr/local/bin/node".to_string(),
             created_at: None,
             memory_max: None,
+            args: Vec::new(),
         }
     }
 

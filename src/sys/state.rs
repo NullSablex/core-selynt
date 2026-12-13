@@ -40,6 +40,8 @@ pub struct AppMeta {
     /// Per-app memory cap in bytes. `None` means "auto": the app shares
     /// whatever is left of the account's allowance with the other auto apps.
     pub memory_max: Option<u64>,
+    /// Arguments after the entry file (see `app::args`).
+    pub args: Vec<String>,
 }
 
 /// Creates the state dir and operational subdirs as root, then recursively
@@ -425,6 +427,9 @@ pub fn load_app_meta(state_dir: &Path, name: &str) -> Result<AppMeta> {
             .and_then(|v| v.parse().ok())
             .filter(|&n| n > 0),
         created_at: kv.get("created_at").and_then(|v| v.parse().ok()),
+        args: kv
+            .get("args")
+            .map_or_else(Vec::new, |v| crate::app::args::decode(v)),
     })
 }
 
@@ -568,6 +573,7 @@ mod socket_path_tests {
             node_version: String::new(),
             created_at: None,
             memory_max: None,
+            args: Vec::new(),
         }
     }
 

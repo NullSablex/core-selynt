@@ -2,6 +2,7 @@
 //! taking it down.
 
 pub mod appfile;
+pub mod args;
 pub mod boot;
 pub mod commands;
 pub mod dotenv;

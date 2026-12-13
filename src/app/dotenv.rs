@@ -155,6 +155,13 @@ fn lookup<'a>(
         })
 }
 
+/// Expands an application argument by the same rules as `.env`: it sees the
+/// `.env` already read and the panel's variables, nothing from the caller's
+/// environment.
+pub fn expand_arg(s: &str, env: &[(String, String)], panel: &[(&str, &str)]) -> String {
+    expand(s, env, panel)
+}
+
 /// Replaces `${VAR}`, `${VAR:-default}` and `$VAR`; `\$` becomes a literal `$`.
 fn expand(s: &str, earlier: &[(String, String)], panel: &[(&str, &str)]) -> String {
     let mut out = String::with_capacity(s.len());

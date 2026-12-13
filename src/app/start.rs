@@ -367,7 +367,12 @@ fn spawn_app(
 
     ensure_socket_dir(socket_path, scope);
 
-    let cmd = build_command(meta, &entry_path);
+    let mut cmd = build_command(meta, &entry_path);
+    // No shell: each item is one argument. References to the panel's variables
+    // and to `.env` are expanded here, by the `.env` rules.
+    for a in &meta.args {
+        cmd.arg(super::dotenv::expand_arg(a, &env_vars, &panel_vars));
+    }
 
     let mut cmd = apply_sandbox(cmd, isolated, &cwd_path, socket_path, sockets);
     for (k, v) in &env_vars {

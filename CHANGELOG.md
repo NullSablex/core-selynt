@@ -9,6 +9,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ### Security
 
+**Quebra de linha num valor reescrevia o `.app`**
+- O `.app` (do root, `chave=valor` por linha) diz o que executar e era
+  gravado pelo lado root com os valores do `add` como chegavam; a validação só
+  vinha depois da queda de privilégio. Um `--entry` com quebra de linha
+  acrescentava `node_version=` ou `cwd=` ao arquivo. O efeito ficava na
+  própria conta — o app roda como ela —, mas é o que o `.app` do root existe
+  para impedir
+- Quem grava o `.app` passa a recusar quebra de linha, `\r` e NUL em
+  qualquer chave ou valor, no `add` e em toda atualização
+
 **`.env` lido como root entregava ao app arquivos só do root**
 - O app é lançado no lado root, e o `.env` era lido ali, seguindo link: uma
   conta que trocasse o próprio `.env` por um link para um arquivo só do root
@@ -163,6 +173,19 @@ correção.
   deduplicar; o alvo resolvido era descartado e o caminho original executado
 
 ### Added
+
+**Argumentos para a aplicação**
+- `add --arg` (repetível) e o comando novo `set-args <app> [--arg …]`: a
+  aplicação recebe os argumentos depois do arquivo de entrada, na ordem. Para
+  binário que recebe o socket por argumento, `--listen ${SELYNT_SOCKET}`
+- Sem shell: cada item vai como um argumento só direto para o `execve`, então
+  `;`, `$(…)` e `>` são texto comum. As referências (`${SELYNT_SOCKET}`,
+  `${VAR}` do `.env`) são expandidas pelo core, pelas mesmas regras do `.env`
+- Só argumentos da aplicação, depois do arquivo de entrada: flags do Node
+  (`--inspect`, `--require`, `--import`) não têm como entrar
+- Até 64 argumentos, de até 1024 bytes cada e 8 KiB no total; quebra de
+  linha, `\r` e NUL são recusados. Valem no próximo start; a lista aparece no
+  `list`
 
 **Última falha de cada app, para a tela alertar**
 - Quando um app não subia ou caía, o motivo ia para o log do boot-recover ou
