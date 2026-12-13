@@ -193,6 +193,12 @@ pub fn cmd_start(
             None,
             None,
             crate::sys::state::account_is_isolated(state_dir),
+            // Já sem root: só o que a conta enxerga sozinha (ver `for_account`).
+            &crate::limits::sockets::for_account(
+                state_dir,
+                username,
+                nix::unistd::getuid().as_raw(),
+            ),
         )
     });
 
@@ -256,6 +262,7 @@ pub fn spawn_into_scope(
         Some((username, uid, gid)),
         limits,
         crate::sys::state::account_is_isolated(state_dir),
+        &crate::limits::sockets::for_account(state_dir, username, uid),
     ))
 }
 
@@ -306,7 +313,13 @@ fn ensure_socket_dir(socket_path: &Path, scope: Option<(&str, u32, u32)>) {
 /// rather than run shared — isolation was accepted when it was switched on, so
 /// losing it means the host changed underneath, and starting anyway would give
 /// the account less separation than it is told it has.
-fn apply_sandbox(cmd: Command, isolated: bool, cwd: &Path, socket_path: &Path) -> Command {
+fn apply_sandbox(
+    cmd: Command,
+    isolated: bool,
+    cwd: &Path,
+    socket_path: &Path,
+    sockets: &[crate::limits::sockets::Granted],
+) -> Command {
     if !isolated {
         return cmd;
     }
@@ -319,7 +332,7 @@ fn apply_sandbox(cmd: Command, isolated: bool, cwd: &Path, socket_path: &Path) -
             crate::limits::sandbox::unavailable_reason(),
         );
     }
-    crate::limits::sandbox::wrap(&cmd, cwd, socket_dir)
+    crate::limits::sandbox::wrap(&cmd, cwd, socket_dir, sockets)
 }
 
 fn spawn_app(
@@ -329,6 +342,7 @@ fn spawn_app(
     scope: Option<(&str, u32, u32)>,
     limits: Option<crate::limits::policy::AppLimits>,
     isolated: bool,
+    sockets: &[crate::limits::sockets::Granted],
 ) -> u32 {
     let cwd_path = PathBuf::from(&meta.cwd);
     let (stdout_file, stderr_file) = open_log_files(&cwd_path, name);
@@ -341,7 +355,7 @@ fn spawn_app(
 
     let cmd = build_command(meta, &entry_path);
 
-    let mut cmd = apply_sandbox(cmd, isolated, &cwd_path, socket_path);
+    let mut cmd = apply_sandbox(cmd, isolated, &cwd_path, socket_path, sockets);
     cmd.env("SELYNT_SOCKET", &socket_str);
     cmd.env("SELYNT_HOST", &meta.host);
     for (k, v) in &env_vars {

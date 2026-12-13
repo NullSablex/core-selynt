@@ -347,6 +347,33 @@ com o modo anterior, para a interface poder avisar quais precisam reiniciar.
 
 ### Fixed
 
+**App isolado não alcançava os sockets de serviço, como o do banco de dados**
+- O sandbox só montava `/usr`, `/bin`, `/sbin`, `/lib*` e `/etc`, então
+  nenhum socket existia lá dentro: conectar ao MariaDB por
+  `/var/lib/mysql/mysql.sock` falhava com "arquivo não encontrado", e o Redis
+  que o DirectAdmin dá a cada conta (`~/.redis/redis.sock`) também sumia. Vale
+  para o app e para os jobs npm
+- Os sockets entram só leitura (o que não impede `connect()`), por três
+  origens:
+  - **por conta, automático**: socket na home da conta, com arquivo e
+    processo da própria conta, fora dos diretórios dos apps. Cobre o que o DA
+    entrega por conta hoje e o que ele passar a entregar
+  - **global**: os bancos de dados — os caminhos conhecidos de
+    MariaDB/MySQL/PostgreSQL e o socket que o `my.cnf` do DA declara — e o que
+    o admin acrescentar
+  - **recusa fixa**, que vale até contra o admin: socket atendido por processo
+    root (systemd, dbus, DA, servidor web, docker) e uma lista de serviços que
+    não são para clientes (dovecot, rspamd, os sockets do painel). A adição
+    manual verifica quem atende o socket e recusa, sem gravar nada; a
+    checagem se repete a cada início do app
+- Novos comandos `admin sockets` (todos os sockets do servidor, classificados,
+  com o motivo de cada recusa), `socket-allow`, `socket-deny` e
+  `socket-reset`. Só o admin do servidor; revendedor não
+- O diretório do socket é montado quando fica em `/run` e não guarda outro
+  socket não permitido, para sobreviver ao serviço reiniciar; fora disso, só o
+  arquivo, para nunca expor o datadir. Socket montado como arquivo some quando
+  o serviço o recria: o app precisa ser reiniciado depois
+
 **App rápido era dado como travado ao iniciar**
 - O app é lançado no prelúdio root, e o start segue depois, em outro passo.
   Esse passo apagava o socket "anterior" — mas o prelúdio já tinha feito

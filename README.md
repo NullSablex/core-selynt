@@ -131,6 +131,10 @@ admin list                           Apps de todos os usuários
 admin detect-nodes                   Detecta runtimes instalados no sistema
 admin save-node-versions <idx...>    Salva versões selecionadas por índice
 admin save-default-isolated          Isolamento padrão para contas novas
+admin sockets                        Sockets do servidor e quais o app isolado alcança
+admin socket-allow <caminho>         Libera um socket global (recusa o atendido por root)
+admin socket-deny <caminho>          Tira um socket do app isolado, de qualquer origem
+admin socket-reset <caminho>         Volta o socket ao padrão
 admin set-locale <code>              Idioma padrão do painel no servidor
 admin diagnose                       Roda o diagnóstico da pilha de proxy
 ```

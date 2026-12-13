@@ -77,11 +77,16 @@ fn user_namespaces_enabled() -> bool {
 /// isolate. Handing back a bare command would run outside the sandbox with
 /// nobody the wiser — and the callers that confine third-party code, like the
 /// npm commands, have no safe fallback to fall back to.
-pub fn wrap(cmd: &Command, app_dir: &Path, socket_dir: &Path) -> Command {
+pub fn wrap(
+    cmd: &Command,
+    app_dir: &Path,
+    socket_dir: &Path,
+    sockets: &[super::sockets::Granted],
+) -> Command {
     let Some(bwrap) = bwrap_path() else {
         crate::sys::output::system_error("sandbox_unavailable", unavailable_reason());
     };
-    wrap_with(&bwrap, cmd, app_dir, socket_dir)
+    wrap_with(&bwrap, cmd, app_dir, socket_dir, sockets)
 }
 
 /// Confines a one-off command to the application's own directory.
@@ -93,16 +98,21 @@ pub fn wrap(cmd: &Command, app_dir: &Path, socket_dir: &Path) -> Command {
 /// This is what makes running third-party code from the panel acceptable — a
 /// `postinstall` here cannot read the neighbour app's `.env`, because the
 /// neighbour is not in the mount namespace at all.
-pub fn wrap_command(cmd: &Command, app_dir: &Path) -> Command {
+pub fn wrap_command(cmd: &Command, app_dir: &Path, sockets: &[super::sockets::Granted]) -> Command {
     let Some(bwrap) = bwrap_path() else {
         crate::sys::output::system_error("sandbox_unavailable", unavailable_reason());
     };
-    wrap_command_with(&bwrap, cmd, app_dir)
+    wrap_command_with(&bwrap, cmd, app_dir, sockets)
 }
 
 /// Como [`wrap_command`], com o caminho do bwrap dado — para poder ser testado
 /// sem o binário instalado.
-pub fn wrap_command_with(bwrap: &str, cmd: &Command, app_dir: &Path) -> Command {
+pub fn wrap_command_with(
+    bwrap: &str,
+    cmd: &Command,
+    app_dir: &Path,
+    sockets: &[super::sockets::Granted],
+) -> Command {
     let mut run = Command::new(bwrap);
     for p in SYSTEM_PATHS {
         if Path::new(p).exists() {
@@ -116,7 +126,9 @@ pub fn wrap_command_with(bwrap: &str, cmd: &Command, app_dir: &Path) -> Command 
         .arg("--dev")
         .arg("/dev")
         .arg("--tmpfs")
-        .arg("/tmp")
+        .arg("/tmp");
+    run.args(super::sockets::bwrap_args(sockets));
+    run
         // Esconde os processos do host: sem isto o comando enxerga a lista
         // inteira da máquina, incluindo linhas de comando de outras contas.
         .arg("--unshare-pid")
@@ -217,7 +229,13 @@ fn hide_other_accounts(run: &mut Command, app_dir: &Path) {
 /// binary installed: the tests used to skip themselves when `bwrap` was
 /// missing, which meant they passed vacuously on every machine that did not
 /// have the panel deployed — including CI.
-fn wrap_with(bwrap: &str, cmd: &Command, app_dir: &Path, socket_dir: &Path) -> Command {
+fn wrap_with(
+    bwrap: &str,
+    cmd: &Command,
+    app_dir: &Path,
+    socket_dir: &Path,
+    sockets: &[super::sockets::Granted],
+) -> Command {
     let mut run = Command::new(bwrap);
 
     for p in SYSTEM_PATHS {
@@ -238,6 +256,7 @@ fn wrap_with(bwrap: &str, cmd: &Command, app_dir: &Path, socket_dir: &Path) -> C
         .arg("--tmpfs")
         .arg("/tmp")
         .arg("--unshare-pid");
+    run.args(super::sockets::bwrap_args(sockets));
     // Deliberately no `--die-with-parent`: the app is detached with `setsid`
     // and outlives whatever started it, so tying it to its immediate parent
     // kills it the moment the spawn returns. The systemd scope is what bounds
@@ -278,7 +297,7 @@ mod tests {
         let mut inner = Command::new("/usr/local/bin/node");
         inner.arg("--import").arg("/x/loader.js").arg("/app/i.js");
 
-        let wrapped = wrap_with(BWRAP, &inner, Path::new("/app"), Path::new("/sock"));
+        let wrapped = wrap_with(BWRAP, &inner, Path::new("/app"), Path::new("/sock"), &[]);
         let args: Vec<String> = wrapped
             .get_args()
             .map(|a| a.to_string_lossy().to_string())
@@ -295,7 +314,7 @@ mod tests {
         let mut inner = Command::new("/bin/true");
         inner.env("SELYNT_SOCKET", "/sock/app.sock");
 
-        let wrapped = wrap_with(BWRAP, &inner, Path::new("/app"), Path::new("/sock"));
+        let wrapped = wrap_with(BWRAP, &inner, Path::new("/app"), Path::new("/sock"), &[]);
         let found = wrapped
             .get_envs()
             .any(|(k, v)| k == "SELYNT_SOCKET" && v == Some("/sock/app.sock".as_ref()));
@@ -311,6 +330,7 @@ mod tests {
             &Command::new("/bin/true"),
             Path::new("/home/bob/apps/api"),
             Path::new("/state/bob/.sockets/api"),
+            &[],
         );
         let args: Vec<String> = wrapped
             .get_args()

@@ -106,6 +106,9 @@ pub fn plan(command: Commands, ctx: &Ctx<'_>) -> Deferred {
             script,
             args,
         } => {
+            // Resolvido aqui, como root: saber quem atende cada socket exige
+            // ler o `/proc` de processos de outros usuários.
+            let sockets = limits::sockets::for_account(&state_dir, &username, uid);
             let (sd, d) = (state_dir, dbg);
             Box::new(move || {
                 app::job::cmd_job_exec(
@@ -117,6 +120,7 @@ pub fn plan(command: Commands, ctx: &Ctx<'_>) -> Deferred {
                     &args,
                     uid,
                     gid,
+                    &sockets,
                     d.as_ref(),
                 )
             })
@@ -355,6 +359,27 @@ pub fn plan(command: Commands, ctx: &Ctx<'_>) -> Deferred {
                 ignore_scripts,
             } => {
                 let out = admin::server::save_npm_policy(&commands, ignore_scripts);
+                let d = dbg;
+                Box::new(move || crate::emit_prelude_result(out, d.as_ref()))
+            }
+            // Como root: classificar exige ver quem atende cada socket.
+            AdminCommands::Sockets => {
+                let out = Ok(limits::sockets::admin_list());
+                let d = dbg;
+                Box::new(move || crate::emit_prelude_result(out, d.as_ref()))
+            }
+            AdminCommands::SocketAllow { path } => {
+                let out = limits::sockets::admin_allow(&path);
+                let d = dbg;
+                Box::new(move || crate::emit_prelude_result(out, d.as_ref()))
+            }
+            AdminCommands::SocketDeny { path } => {
+                let out = limits::sockets::admin_deny(&path);
+                let d = dbg;
+                Box::new(move || crate::emit_prelude_result(out, d.as_ref()))
+            }
+            AdminCommands::SocketReset { path } => {
+                let out = limits::sockets::admin_reset(&path);
                 let d = dbg;
                 Box::new(move || crate::emit_prelude_result(out, d.as_ref()))
             }
