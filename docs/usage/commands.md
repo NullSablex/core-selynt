@@ -23,6 +23,7 @@ remove <name> [--delete-dir]      Remove the app (and optionally the cwd)
 logs   <name> [--lines N]         Last N lines of stdout log (default: 100)
        [--stderr]                 Read stderr instead of stdout
 domains [--domain D]              List the user's domains/subdomains
+set-args <name> [--arg A ...]     Replace the app's arguments (no --arg clears them)
 ```
 
 ## `add` options
@@ -36,6 +37,10 @@ domains [--domain D]              List the user's domains/subdomains
 --subdomain <subdomain>   Associated subdomain (optional)
 --node-version <path>     Path to the runtime binary (optional; uses PATH if omitted)
 --env KEY=VAL             Environment variable (repeatable)
+--arg ARG                 Argument after the entry file (repeatable, in order).
+                          No shell: each one is a single argument, and
+                          `${SELYNT_SOCKET}` / `.env` `${VAR}` are expanded.
+                          Up to 64, each up to 1024 bytes, no line breaks
 ```
 
 ## Admin commands (requires `diradmin`)

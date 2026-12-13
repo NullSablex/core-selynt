@@ -75,6 +75,10 @@ enum Commands {
         /// Environment variable, in `KEY=VAL` form (repeatable).
         #[arg(long = "env", value_name = "KEY=VAL")]
         env_vars: Vec<String>,
+        /// Argument passed to the app after its entry file (repeatable, in
+        /// order). No shell: each one is a single argument.
+        #[arg(long = "arg", value_name = "ARG", allow_hyphen_values = true)]
+        app_args: Vec<String>,
     },
 
     /// Removes an app (stops it first if running).
@@ -91,6 +95,15 @@ enum Commands {
         /// Path to a `node` binary (e.g. `/usr/local/bin/node`).
         #[arg(long)]
         node_version: String,
+    },
+
+    /// Replaces the arguments passed to the app after its entry file.
+    /// Without any `--arg`, clears them. Takes effect on the next start.
+    SetArgs {
+        name: String,
+        /// One argument (repeatable, in order). No shell interprets it.
+        #[arg(long = "arg", value_name = "ARG", allow_hyphen_values = true)]
+        args: Vec<String>,
     },
 
     /// Changes the app's entry file.

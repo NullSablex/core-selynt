@@ -27,6 +27,7 @@ pub struct AddArgs<'a> {
     pub subdomain: Option<&'a str>,
     pub node_version: Option<&'a str>,
     pub env_vars: &'a [String],
+    pub app_args: &'a [String],
 }
 
 pub fn cmd_list(state_dir: &Path, dbg: Option<&Value>) -> ! {
@@ -52,6 +53,7 @@ pub fn cmd_list(state_dir: &Path, dbg: Option<&Value>) -> ! {
             "host":       meta.host,
             "cwd":        meta.cwd,
             "entry":      meta.entry,
+            "args":       meta.args,
             "created_at": meta.created_at,
             "started_at": started_at,
         });
@@ -340,6 +342,15 @@ pub fn cmd_set_entry(state_dir: &Path, name: &str, entry: &str, dbg: Option<&Val
         json!({ "entry": entry, "restart_required": restart_required }),
         dbg,
     ));
+}
+
+/// The arguments were already validated and stored by the root prelude.
+pub fn cmd_set_args(state_dir: &Path, name: &str, args: &[String], dbg: Option<&Value>) -> ! {
+    let (status, _, _) = get_status(state_dir, name);
+    success(with_debug(
+        json!({ "args": args, "restart_required": status == "RUNNING" }),
+        dbg,
+    ))
 }
 
 pub fn cmd_set_node_version(

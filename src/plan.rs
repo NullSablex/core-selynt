@@ -209,6 +209,7 @@ pub fn plan(command: Commands, ctx: &Ctx<'_>) -> Deferred {
             subdomain,
             node_version,
             env_vars,
+            app_args,
         } => {
             // Built twice on purpose: `AddArgs` borrows, so it cannot outlive
             // this arm and be captured by the closure. The fields move instead,
@@ -225,6 +226,7 @@ pub fn plan(command: Commands, ctx: &Ctx<'_>) -> Deferred {
                         subdomain: subdomain.as_deref(),
                         node_version: node_version.as_deref(),
                         env_vars: &env_vars,
+                        app_args: &app_args,
                     }
                 };
             }
@@ -265,6 +267,20 @@ pub fn plan(command: Commands, ctx: &Ctx<'_>) -> Deferred {
             }
             let (sd, d) = (state_dir, dbg);
             Box::new(move || app::commands::cmd_set_entry(&sd, &name, &entry, d.as_ref()))
+        }
+
+        // Validated and stored here, as root: the `.app` says what to execute.
+        Commands::SetArgs { name, args } => {
+            if let Err((code, msg)) = app::args::validate(&args) {
+                sys::output::user_error(&code, &msg);
+            }
+            if let Err((code, msg)) =
+                app::appfile::update_key(&state_dir, &name, "args", &app::args::encode(&args), gid)
+            {
+                sys::output::user_error(&code, &msg);
+            }
+            let (sd, d) = (state_dir, dbg);
+            Box::new(move || app::commands::cmd_set_args(&sd, &name, &args, d.as_ref()))
         }
 
         Commands::SetNodeVersion { name, node_version } => {

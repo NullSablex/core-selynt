@@ -101,6 +101,7 @@ logs   <name> [--lines N]         Últimas N linhas de log stdout (padrão: 100)
        [--stderr]                 Ler stderr em vez de stdout
 domains [--domain D]              Lista domínios/subdomínios do usuário
 set-node-version <name> <path>    Troca o runtime do app
+set-args <name> [--arg A ...]     Troca os argumentos do app (sem --arg, limpa)
 set-memory-max <name> <valor>     Define o teto de memória do app
 set-isolated --isolated <bool>    Liga/desliga o isolamento entre apps da conta
 status-isolated                   Estado atual do isolamento da conta
@@ -121,6 +122,10 @@ set-locale <code>                 Idioma do painel para a conta
                          o nome puro: o `PATH` do CGI não traz `/usr/local/bin`, e
                          confiar nele fazia o app subir pelo shell e falhar pelo painel
 --env KEY=VAL            Variável de ambiente (repetível)
+--arg ARG                Argumento depois do arquivo de entrada (repetível, em
+                         ordem). Sem shell: cada um é um argumento só, e
+                         `${SELYNT_SOCKET}`/`${VAR}` do `.env` são expandidos.
+                         Até 64, de até 1024 bytes, sem quebra de linha
 ```
 
 ### Comandos admin (requer root ou o usuário web do painel)

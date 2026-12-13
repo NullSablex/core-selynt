@@ -32,6 +32,22 @@ pub fn write_as_root(path: &Path, content: &str, gid: u32) -> Result<(), String>
     Ok(())
 }
 
+/// Refuses a value that does not fit on one line of the `.app`.
+///
+/// The format is one `key=value` per line: a line break in a caller-supplied
+/// value would add a key — `cwd=`, `node_version=` — to the file that says
+/// what to execute. Checked here, by the writer, not only after the privilege
+/// drop, when the file has already been written.
+fn check_line(field: &str, value: &str) -> Result<(), (String, String)> {
+    if value.contains(['\n', '\r', '\0']) {
+        return Err((
+            "invalid_value".into(),
+            format!("{field} must not contain line breaks or null bytes"),
+        ));
+    }
+    Ok(())
+}
+
 /// Rewrites one `key=value` in an existing `.app`, appending it when absent.
 ///
 /// Returns the new contents, or `None` when the file cannot be read.
@@ -113,19 +129,33 @@ pub fn create_for_add(
         return Err(err);
     }
 
+    for (field, value) in [
+        ("type", args.app_type),
+        ("cwd", cwd.as_str()),
+        ("entry", args.entry),
+        ("host", args.host),
+        ("domain", args.domain.unwrap_or("")),
+        ("subdomain", args.subdomain.unwrap_or("")),
+        ("node_version", args.node_version.unwrap_or("")),
+    ] {
+        check_line(field, value)?;
+    }
+    super::args::validate(args.app_args)?;
+
     let created_at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
 
     let content = format!(
-        "type={t}\ncwd={cwd}\nentry={entry}\nhost={host}\ndomain={d}\nsubdomain={s}\nnode_version={nv}\ncreated_at={created_at}\n",
+        "type={t}\ncwd={cwd}\nentry={entry}\nhost={host}\ndomain={d}\nsubdomain={s}\nnode_version={nv}\nargs={a}\ncreated_at={created_at}\n",
         t = args.app_type,
         entry = args.entry,
         host = args.host,
         d = args.domain.unwrap_or(""),
         s = args.subdomain.unwrap_or(""),
         nv = args.node_version.unwrap_or(""),
+        a = super::args::encode(args.app_args),
     );
 
     write_as_root(&path, &content, gid).map_err(|e| ("write_failed".into(), e))
@@ -139,6 +169,8 @@ pub fn update_key(
     value: &str,
     gid: u32,
 ) -> Result<(), (String, String)> {
+    check_line(key, key)?;
+    check_line(key, value)?;
     let path = app_file_path(state_dir, name);
     let Some(content) = rewrite_key(&path, key, value) else {
         return Err(("app_not_found".into(), format!("app '{name}' not found")));
@@ -194,6 +226,7 @@ mod tests {
 
 #[cfg(test)]
 mod ownership_tests {
+    use super::{check_line, update_key};
     /// Every `.app` write has to go through `write_as_root`.
     ///
     /// `apply_memory_max` once had its own copy, writing the file as the
@@ -214,5 +247,20 @@ mod ownership_tests {
                 "writes to `.app` must use appfile::write_as_root: {l}"
             );
         }
+    }
+
+    /// A line break in any value would add a key to the file that says what to
+    /// execute. Refused before anything is read or written.
+    #[test]
+    fn refuses_values_that_would_add_a_line() {
+        assert!(check_line("entry", "app.js").is_ok());
+        for bad in ["i.js\nnode_version=/tmp/x", "i.js\rcwd=/", "i\0"] {
+            assert!(check_line("entry", bad).is_err(), "{bad:?}");
+        }
+        let dir = std::env::temp_dir().join(format!("selynt-appfile-inj-{}", std::process::id()));
+        let err = update_key(&dir, "x", "entry", "a\nnode_version=/tmp/x", 0).unwrap_err();
+        assert_eq!(err.0, "invalid_value");
+        let err = update_key(&dir, "x", "entry\nnode_version", "a", 0).unwrap_err();
+        assert_eq!(err.0, "invalid_value");
     }
 }
