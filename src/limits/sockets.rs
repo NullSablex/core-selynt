@@ -451,10 +451,22 @@ fn mount_kind<'a>(real: &'a Path, granted: &HashSet<&Path>) -> MountKind<'a> {
 /// Os argumentos do bwrap para os sockets concedidos. Só leitura: o kernel não
 /// recusa `connect()` em montagem só leitura (a recusa vale para arquivo,
 /// diretório e link), e o app não pode apagar nem trocar o socket.
+///
+/// Antes deles, cobre com `/dev/null` todo socket em escuta que chegaria ao app
+/// de carona com um caminho de sistema montado inteiro — `/usr` traz junto
+/// `/usr/local/directadmin` e `/usr/local/lsws*`, com os sockets de controle
+/// do DA e do servidor web. Coberto, o `connect()` é recusado.
 pub fn bwrap_args(granted: &[Granted]) -> Vec<PathBuf> {
     let reais: HashSet<&Path> = granted.iter().map(|g| g.real.as_path()).collect();
     let mut montados: HashSet<PathBuf> = HashSet::new();
     let mut args: Vec<PathBuf> = Vec::new();
+    let tabela = std::fs::read_to_string("/proc/net/unix").unwrap_or_default();
+    let reais_em_escuta = listening_sockets(&tabela)
+        .into_iter()
+        .map(|(_, p)| std::fs::canonicalize(&p).unwrap_or(p));
+    for p in hidden(reais_em_escuta, &reais, &super::sandbox::SYSTEM_PATHS) {
+        args.extend(["--ro-bind".into(), PathBuf::from("/dev/null"), p]);
+    }
     for g in granted {
         let origem = match mount_kind(&g.real, &reais) {
             MountKind::Dir(d) | MountKind::File(d) => d.to_path_buf(),
@@ -467,6 +479,21 @@ pub fn bwrap_args(granted: &[Granted]) -> Vec<PathBuf> {
         }
     }
     args
+}
+
+/// Os sockets em escuta, já resolvidos, que ficam sob um caminho de sistema
+/// montado e não foram concedidos.
+fn hidden(
+    listening: impl Iterator<Item = PathBuf>,
+    granted: &HashSet<&Path>,
+    system: &[&str],
+) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = listening
+        .filter(|p| system.iter().any(|s| p.starts_with(s)) && !granted.contains(p.as_path()))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// Valida um socket que o admin quer acrescentar.
@@ -764,6 +791,30 @@ mod tests {
         assert_eq!(mount_kind(p, &none), MountKind::File(p));
     }
 
+    /// Socket de carona num caminho de sistema montado é coberto; o concedido e
+    /// o que fica fora dos caminhos de sistema, não.
+    #[test]
+    fn hides_sockets_riding_on_system_paths() {
+        let em_escuta = [
+            "/usr/local/directadmin/shared/internal.sock",
+            "/usr/local/lsws-x/admin/cgid/cgid.sock",
+            "/usr/local/servico/permitido.sock",
+            "/run/mysql/mysql.sock",
+            "/usr/local/directadmin/shared/internal.sock",
+        ]
+        .map(PathBuf::from);
+        let concedido = PathBuf::from("/usr/local/servico/permitido.sock");
+        let granted: HashSet<&Path> = std::iter::once(concedido.as_path()).collect();
+        let h = hidden(em_escuta.into_iter(), &granted, &["/usr", "/etc"]);
+        assert_eq!(
+            h,
+            [
+                PathBuf::from("/usr/local/directadmin/shared/internal.sock"),
+                PathBuf::from("/usr/local/lsws-x/admin/cgid/cgid.sock"),
+            ]
+        );
+    }
+
     #[test]
     fn link_is_recreated_for_announced_path() {
         let g = [Granted {
@@ -771,10 +822,13 @@ mod tests {
             announced: "/var/lib/mysql/mysql.sock".into(),
             origin: Origin::Builtin,
         }];
-        let a: Vec<String> = bwrap_args(&g)
+        // Os primeiros argumentos podem ser as coberturas dos sockets da máquina
+        // que roda o teste; o que importa aqui é o fim.
+        let todos: Vec<String> = bwrap_args(&g)
             .iter()
             .map(|p| p.to_string_lossy().into_owned())
             .collect();
+        let a = &todos[todos.len() - 6..];
         assert_eq!(
             a,
             [

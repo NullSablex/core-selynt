@@ -15,7 +15,7 @@ use std::process::Command;
 
 /// Read-only system paths an app needs to run at all: the interpreter, shared
 /// libraries and the resolver's configuration.
-const SYSTEM_PATHS: [&str; 6] = ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc"];
+pub const SYSTEM_PATHS: [&str; 6] = ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc"];
 
 /// The bubblewrap shipped with the panel.
 ///
