@@ -347,6 +347,14 @@ com o modo anterior, para a interface poder avisar quais precisam reiniciar.
 
 ### Fixed
 
+**Sockets do DirectAdmin e do servidor web alcançáveis de dentro do sandbox**
+- O sandbox monta `/usr` inteiro, e com ele vinham `/usr/local/directadmin` e
+  `/usr/local/lsws*`, com o socket interno do DA e o `cgid` do LiteSpeed: o
+  app isolado se conectava a eles, por fora da recusa fixa de sockets
+- Todo socket em escuta sob um caminho de sistema montado que não seja
+  permitido passa a ser coberto com `/dev/null`, e o `connect()` é recusado.
+  A lista vem do `/proc/net/unix`, então vale também para os jobs npm
+
 **App isolado não alcançava os sockets de serviço, como o do banco de dados**
 - O sandbox só montava `/usr`, `/bin`, `/sbin`, `/lib*` e `/etc`, então
   nenhum socket existia lá dentro: conectar ao MariaDB por
