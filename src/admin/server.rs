@@ -162,6 +162,38 @@ pub fn save_npm_policy(commands: &str, ignore_scripts: bool) -> Result<Value, (S
     Ok(policy.to_json())
 }
 
+/// Writes the binary-commands policy to `etc/binary_policy`. Server admin
+/// only, like the npm policy, and independent of it.
+pub fn save_binary_policy(enabled: bool) -> Result<Value, (String, String)> {
+    let policy = crate::sys::state::BinaryPolicy { enabled };
+    let etc_dir = Path::new(PLUGIN_PATH).join("etc");
+    std::fs::create_dir_all(&etc_dir).map_err(|e| {
+        (
+            "write_failed".into(),
+            format!("failed to create {}: {e}", etc_dir.display()),
+        )
+    })?;
+    let file = etc_dir.join("binary_policy");
+    crate::sys::fs::atomic_write(&file, policy.to_file().as_bytes()).map_err(|e| {
+        (
+            "write_failed".into(),
+            format!("failed to write {}: {e}", file.display()),
+        )
+    })?;
+    // Read by the account after the drop; owned by root, who answers for it.
+    let _ = std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644));
+    let _ = crate::sys::fs::chown_path(&file, 0, 0);
+    Ok(policy.to_json())
+}
+
+/// The binary-commands policy in force, for the admin page.
+pub fn cmd_binary_policy(dbg: Option<&Value>) -> ! {
+    success(with_debug(
+        crate::sys::state::binary_policy().to_json(),
+        dbg,
+    ))
+}
+
 /// A política npm em vigor, para a página do admin.
 pub fn cmd_npm_policy(dbg: Option<&Value>) -> ! {
     success(with_debug(crate::sys::state::npm_policy().to_json(), dbg))

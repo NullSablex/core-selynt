@@ -26,7 +26,7 @@ pub fn load(cwd: &Path, uid: u32, gid: u32, panel: &[(&str, &str)]) -> Vec<(Stri
 /// is how a `.env` pointing into `/root` (550 root:root) was still read. With
 /// `uid` set and a root parent, `Command` calls `setgroups(0)` before switching
 /// identity.
-fn read_as(path: &Path, uid: u32, gid: u32) -> Option<String> {
+pub fn read_as(path: &Path, uid: u32, gid: u32) -> Option<String> {
     use std::os::unix::process::CommandExt;
     let out = std::process::Command::new("/bin/cat")
         .arg("--")

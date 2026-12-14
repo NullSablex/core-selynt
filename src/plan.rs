@@ -366,6 +366,15 @@ pub fn plan(command: Commands, ctx: &Ctx<'_>) -> Deferred {
                 let d = dbg;
                 Box::new(move || crate::emit_prelude_result(out, d.as_ref()))
             }
+            AdminCommands::BinaryPolicy => {
+                let d = dbg;
+                Box::new(move || admin::server::cmd_binary_policy(d.as_ref()))
+            }
+            AdminCommands::SaveBinaryPolicy { enabled } => {
+                let out = admin::server::save_binary_policy(enabled);
+                let d = dbg;
+                Box::new(move || crate::emit_prelude_result(out, d.as_ref()))
+            }
             AdminCommands::NpmPolicy => {
                 let d = dbg;
                 Box::new(move || admin::server::cmd_npm_policy(d.as_ref()))
