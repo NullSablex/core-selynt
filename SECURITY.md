@@ -1,38 +1,41 @@
-# Política de segurança
+# Security policy
 
-## Como relatar
+**English** · [Português](SECURITY.pt-BR.md)
 
-**Não abra issue pública para falha de segurança.**
+## How to report
 
-Use o [relato privado de vulnerabilidade][priv] deste repositório
-(aba *Security* → *Report a vulnerability*). O canal é privado entre quem
-relata e quem mantém, e permite publicar o aviso junto com a correção.
+**Do not open a public issue for a security flaw.**
+
+Use this repository's [private vulnerability reporting][priv]
+(*Security* tab → *Report a vulnerability*). The channel is private between
+the reporter and the maintainer, and lets the advisory be published together
+with the fix.
 
 [priv]: https://github.com/NullSablex/core-selynt/security/advisories/new
 
-Ao relatar, ajuda incluir: a versão do binário (`core-selynt --version`), o
-sistema e o painel em uso, o que era esperado e o que aconteceu, e o passo a
-passo para reproduzir.
+When reporting, it helps to include: the binary version
+(`core-selynt --version`), the system and panel in use, what was expected and
+what happened, and the steps to reproduce.
 
-O projeto é mantido por uma pessoa, sem plantão: não há prazo de resposta
-garantido. Relatos de segurança têm prioridade sobre o resto da fila, e o
-retorno vem assim que possível.
+The project is maintained by one person, with no on-call: there is no
+guaranteed response time. Security reports take priority over the rest of the
+queue, and an answer comes as soon as possible.
 
-## Escopo
+## Scope
 
-O `core-selynt` é **setuid root** e executável por qualquer conta local do
-servidor. Por isso interessa em especial qualquer caminho que permita:
+`core-selynt` is **setuid root** and executable by any local account on the
+server. Of particular interest is therefore any path that allows:
 
-- agir sobre aplicações, arquivos ou estado de outra conta;
-- executar código como root a partir de valor controlado pelo chamador
-  (variável de ambiente, caminho, metadado de aplicação);
-- contornar a autenticação dos comandos `admin`;
-- fazer uma aplicação escapar do isolamento ou expor porta externa.
+- acting on another account's applications, files or state;
+- running code as root from a caller-controlled value (environment variable,
+  path, application metadata);
+- bypassing authentication of the `admin` commands;
+- making an application escape isolation or expose an external port.
 
-Falha que exija acesso root prévio está fora de escopo: quem já é root não
-precisa do binário.
+Flaws that require prior root access are out of scope: whoever is already root
+does not need the binary.
 
-## Divulgação
+## Disclosure
 
-A correção sai antes do detalhe técnico. Publicado o release corrigido, o
-aviso é divulgado com crédito a quem relatou, salvo pedido em contrário.
+The fix ships before the technical details. Once the fixed release is out, the
+advisory is published with credit to the reporter, unless asked otherwise.

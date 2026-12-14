@@ -219,25 +219,25 @@ pub(super) fn scaffold_node_entry(entry_path: &Path, name: &str) {
     scaffold_package_json(entry_path, name);
 }
 
-/// Roda `npm init` no diretório da aplicação, quando ainda não há
-/// `package.json`.
+/// Runs `npm init` in the application directory when there is no
+/// `package.json` yet.
 ///
-/// Uma aplicação Node sem ele não é uma aplicação Node: `npm install` não sabe
-/// o que instalar, nenhum script pode ser declarado, e o painel não tem o que
-/// oferecer. Antes o cliente precisava criá-lo por FTP — e quem não tem SSH
-/// costuma não saber que precisava.
+/// A Node application without one is not a Node application: `npm install`
+/// does not know what to install, no script can be declared, and the panel has
+/// nothing to offer. Customers used to have to create it over FTP — and those
+/// without SSH often did not know they had to.
 ///
-/// É o `npm init` de verdade, e o resultado dele é o que fica. O painel não
-/// escolhe entre `commonjs` e ESM, nem entre JavaScript e TypeScript: isso é
-/// decisão de quem escreve a aplicação, e impor um formato no arquivo inicial
-/// seria decidir por ele.
+/// It is the real `npm init`, and its result is what stays. The panel does not
+/// choose between `commonjs` and ESM, nor between JavaScript and TypeScript:
+/// that is the decision of whoever writes the application, and imposing a
+/// format in the initial file would be deciding for them.
 ///
-/// A única remoção é o `scripts.test` que o `npm init` deixa — um script que só
-/// existe para falhar, e que apareceria na tela de scripts como se fosse algo
-/// a executar.
+/// The only removal is the `scripts.test` that `npm init` leaves — a script
+/// that only exists to fail, and that would show on the scripts screen as
+/// something to run.
 ///
-/// Falha em silêncio: sem npm no servidor a aplicação continua utilizável, só
-/// sem o arquivo — recusar a criação por causa disso seria pior.
+/// Fails silently: without npm on the server the application stays usable,
+/// just without the file — refusing the creation over that would be worse.
 fn scaffold_package_json(entry_path: &Path, name: &str) {
     let Some(dir) = entry_path.parent() else {
         return;
@@ -259,40 +259,40 @@ fn scaffold_package_json(entry_path: &Path, name: &str) {
             .status()
     };
 
-    // O nome vem do diretório, que é o nome da aplicação.
+    // The name comes from the directory, which is the application's name.
     let _ = run(&["init", "-y"]);
     if !dir.join("package.json").exists() {
         return;
     }
     let _ = run(&["pkg", "delete", "scripts.test"]);
 
-    // `main` aponta para a entrada que a aplicação realmente tem; o `npm init`
-    // chuta `index.js` porque não sabe qual é.
+    // `main` points at the entry the application really has; `npm init`
+    // guesses `index.js` because it does not know.
     if let Some(entry) = entry_path.file_name().and_then(|f| f.to_str()) {
         let _ = run(&["pkg", "set", &format!("main={entry}")]);
     }
     let _ = name;
 }
 
-/// O `npm` da mesma instalação do `node` que a detecção conhece.
+/// The `npm` of the same installation as the `node` detection knows.
 fn npm_path() -> Option<PathBuf> {
     let node = crate::runtime::detect::default_node_path()?;
     let npm = Path::new(&node).parent()?.join("npm");
     npm.is_file().then_some(npm)
 }
 
-/// O diretório do plugin, deduzido de onde o binário está.
+/// The plugin directory, inferred from where the binary is.
 fn plugin_dir() -> Option<PathBuf> {
     std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().and_then(Path::parent).map(Path::to_path_buf))
 }
 
-/// Escreve um template, se o destino ainda não existe.
+/// Writes a template, if the destination does not exist yet.
 ///
-/// Nunca sobrescreve: o cliente pode ter criado o arquivo antes de registrar a
-/// aplicação, e um `package.json` com as dependências dele não pode ser trocado
-/// por um vazio.
+/// Never overwrites: the customer may have created the file before registering
+/// the application, and a `package.json` with their dependencies must not be
+/// replaced with an empty one.
 fn write_template(template: &Path, destino: &Path, name: &str, entry: &str) {
     if destino.exists() {
         return;

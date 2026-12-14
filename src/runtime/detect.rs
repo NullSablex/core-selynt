@@ -95,9 +95,9 @@ pub fn detect_node_versions() -> Vec<(String, String)> {
         }
     }
 
-    // Da mais nova para a mais antiga. Sem isto a ordem é a da varredura — os
-    // caminhos fixos antes dos globs, e cada glob na ordem que o diretório
-    // devolve —, então a lista saía como v25, v20, v22, v24.
+    // Newest to oldest. Without this the order is the scan's — fixed paths
+    // before globs, and each glob in whatever order the directory returns —,
+    // so the list came out as v25, v20, v22, v24.
     versions.sort_by(|(_, a), (_, b)| {
         super::node::parse_node_semver(b)
             .cmp(&super::node::parse_node_semver(a))
@@ -267,11 +267,11 @@ mod tests {
         }
     }
 
-    /// A lista sai da versão mais nova para a mais antiga.
+    /// The list goes from the newest version to the oldest.
     ///
-    /// Sem ordenar, ela seguia a varredura: os caminhos fixos primeiro, depois
-    /// cada glob na ordem que o diretório devolvesse — o que no servidor
-    /// resultava em v25, v20, v22, v24, sem lógica visível para quem escolhe.
+    /// Unsorted, it followed the scan: fixed paths first, then each glob in
+    /// whatever order the directory returned — which on the server came out as
+    /// v25, v20, v22, v24, with no logic visible to whoever chooses.
     #[test]
     fn versions_are_listed_newest_first() {
         let mut v = [

@@ -1,19 +1,20 @@
-//! Tarefas de desenvolvimento do core-selynt.
+//! core-selynt development tasks.
 //!
-//! `cargo xtask sonda <host>` confere se o binário **instalado** num servidor
-//! faz o que promete. `cargo test` não alcança o que só aparece com o binário
-//! setuid rodando de verdade — posse de arquivo, queda de privilégio, scope do
-//! systemd —, e é isso que a sonda verifica.
+//! `cargo xtask sonda <host>` checks that the binary **installed** on a server
+//! does what it promises. `cargo test` cannot reach what only shows with the
+//! setuid binary really running — file ownership, privilege drop, systemd
+//! scope —, and that is what the probe verifies.
 //!
-//! O mesmo executável roda dos dois lados. Na máquina de quem desenvolve, ele
-//! se compila como binário musl estático, copia a si mesmo para o servidor,
-//! executa lá como `sonda-remota` e apaga a cópia. Do lado do servidor não é
-//! preciso nada além dele: nem shell script, nem interpretador.
+//! The same executable runs on both sides. On the developer's machine it
+//! builds itself as a static musl binary, copies itself to the server, runs
+//! there as `sonda-remota` and deletes the copy. The server side needs nothing
+//! else: no shell script, no interpreter.
 //!
-//! A sonda cobra o contrato inteiro, não só a presença de campos: uma linha de
-//! JSON no stdout e nada no stderr, `ok` coerente com o código de saída, o tipo
-//! de cada campo, e o código de erro *e* de saída de cada recusa. Um comando
-//! que responde `{"ok":false}` com os campos certos é falha, não acerto.
+//! The probe enforces the whole contract, not just the presence of fields: one
+//! line of JSON on stdout and nothing on stderr, `ok` consistent with the exit
+//! code, each field's type, and both the error code *and* exit code of each
+//! refusal. A command answering `{"ok":false}` with the right fields is a
+//! failure, not a pass.
 
 use std::fmt::Write as _;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
@@ -22,20 +23,20 @@ use std::process::{Command, ExitCode};
 
 use serde_json::Value;
 
-/// O plugin instalado e o binário dele.
+/// The installed plugin and its binary.
 const PLUGIN: &str = "/usr/local/directadmin/plugins/selynt_panel";
 const CORE: &str = "/usr/local/directadmin/plugins/selynt_panel/bin/core-selynt";
-/// Onde o `DirectAdmin` guarda as contas — é daqui que sai o revendedor de teste.
+/// Where `DirectAdmin` keeps the accounts — the test reseller comes from here.
 const DA_USERS: &str = "/usr/local/directadmin/data/users";
 const TARGET: &str = "x86_64-unknown-linux-musl";
 
-/// Os comandos que o preset npm pode conter. Espelha `NPM_COMMANDS` do core: a
-/// sonda confere o binário instalado, não o código, então não o importa.
+/// The commands the npm preset may contain. Mirrors the core's `NPM_COMMANDS`:
+/// the probe checks the installed binary, not the code, so it does not import it.
 const NPM_COMMANDS: [&str; 4] = ["install", "update", "ci", "run"];
-/// Estados que `status` pode reportar.
+/// States `status` may report.
 const STATUS: [&str; 2] = ["RUNNING", "STOPPED"];
 
-/// Códigos de saída do core: `user_error` sai com 1, `system_error` com 2.
+/// The core's exit codes: `user_error` exits with 1, `system_error` with 2.
 const ERRO_USUARIO: i32 = 1;
 const ERRO_SISTEMA: i32 = 2;
 
@@ -92,8 +93,8 @@ fn opcoes(args: &[String]) -> Result<Opcoes, String> {
             outro => return Err(format!("opção desconhecida: {outro}")),
         }
     }
-    // Os nomes vão parar numa linha do ssh e do `su -c`: só o que um nome de
-    // conta ou de aplicação pode ter.
+    // The names end up on an ssh and `su -c` line: only what an account or
+    // application name can contain.
     for nome in std::iter::once(&o.conta).chain(o.app.as_ref()) {
         if nome.is_empty()
             || !nome
@@ -167,7 +168,7 @@ fn sonda_local(host: &str, o: &Opcoes) -> ExitCode {
     if o.escrita {
         linha.push_str(" --escrita");
     }
-    // A cópia sai mesmo quando a sonda falha; o código de saída é o dela.
+    // The copy goes even when the probe fails; the exit code is the probe's.
     let linha = format!("{linha}; rc=$?; rm -f {remoto}; exit $rc");
 
     let rodou = Command::new("ssh")
@@ -181,7 +182,7 @@ fn sonda_local(host: &str, o: &Opcoes) -> ExitCode {
 
 // ----------------------------------------------------------- lado remoto
 
-/// O que um comando devolveu, separado por canal.
+/// What a command returned, split by channel.
 struct Resposta {
     codigo: Option<i32>,
     stdout: String,
@@ -194,7 +195,7 @@ impl Resposta {
         s.trim().chars().take(160).collect()
     }
 
-    /// O stdout tem de ser exatamente uma linha com um objeto JSON.
+    /// stdout must be exactly one line with a JSON object.
     fn json(&self) -> Result<Value, String> {
         let linhas: Vec<&str> = self
             .stdout
@@ -230,12 +231,12 @@ fn rodar(cmd: &mut Command) -> Resposta {
     )
 }
 
-/// Roda o core como root, agindo em nome de `conta`.
+/// Runs the core as root, acting on behalf of `conta`.
 fn core(conta: &str, args: &[&str]) -> Resposta {
     rodar(Command::new(CORE).env("USERNAME", conta).args(args))
 }
 
-/// Roda o core a partir de outra conta do sistema, como o CGI faria.
+/// Runs the core from another system account, as the CGI would.
 fn core_como(usuario: &str, conta: &str, args: &str) -> Resposta {
     rodar(Command::new("su").args([
         "-s",
@@ -246,14 +247,14 @@ fn core_como(usuario: &str, conta: &str, args: &str) -> Resposta {
     ]))
 }
 
-/// Tipo esperado de um campo.
+/// Expected type of a field.
 #[derive(Clone, Copy)]
 enum Tipo {
     Bool,
     Texto,
     Lista,
     Objeto,
-    /// Qualquer valor, inclusive `null` — o campo só precisa existir.
+    /// Any value, `null` included — the field only has to exist.
     Qualquer,
 }
 
@@ -303,8 +304,8 @@ impl Placar {
         }
     }
 
-    /// Sucesso pelo contrato: sai com 0, nada no stderr, uma linha de JSON com
-    /// `ok:true` e cada campo pedido presente e do tipo certo.
+    /// Success by the contract: exits 0, nothing on stderr, one line of JSON
+    /// with `ok:true` and every requested field present with the right type.
     fn sucesso(&mut self, rotulo: &str, r: &Resposta, campos: &[(&str, Tipo)]) -> Option<Value> {
         match contrato_de_sucesso(r, campos) {
             Ok(v) => {
@@ -318,8 +319,8 @@ impl Placar {
         }
     }
 
-    /// Recusa pelo contrato: sai com o código dado, `ok:false`, o `error`
-    /// esperado e uma `message` não vazia.
+    /// Refusal by the contract: exits with the given code, `ok:false`, the
+    /// expected `error` and a non-empty `message`.
     fn recusa(&mut self, rotulo: &str, r: &Resposta, erro: &str, saida: i32) {
         match contrato_de_recusa(r, erro, saida) {
             Ok(()) => {
@@ -455,7 +456,7 @@ fn sonda_remota(o: &Opcoes) -> ExitCode {
     }
 }
 
-/// O binário e a configuração do plugin, antes de qualquer comando.
+/// The binary and the plugin configuration, before any command.
 fn sonda_instalacao(p: &mut Placar, esperado: Option<&str>, instalado: &str) {
     println!("-- instalação --");
 
@@ -470,8 +471,8 @@ fn sonda_instalacao(p: &mut Placar, esperado: Option<&str>, instalado: &str) {
         );
     }
 
-    // Sem o setuid tudo falha com root_required; com escrita para grupo ou
-    // outros, qualquer conta troca o binário que roda como root.
+    // Without setuid everything fails with root_required; writable by group or
+    // others, any account can swap the binary that runs as root.
     p.confere(
         "binário root:root 4755",
         std::fs::metadata(CORE)
@@ -489,9 +490,9 @@ fn sonda_instalacao(p: &mut Placar, esperado: Option<&str>, instalado: &str) {
             }),
     );
 
-    // O que está em `etc/` decide política do servidor inteiro — quem pode
-    // agir por outras contas, o isolamento padrão, o preset npm. Ninguém além
-    // do root pode reescrever.
+    // What is in `etc/` decides server-wide policy — who may act for other
+    // accounts, default isolation, the npm preset. Nobody but root may
+    // rewrite it.
     let etc = Path::new(PLUGIN).join("etc");
     let mut problemas = Vec::new();
     match std::fs::read_dir(&etc) {
@@ -522,10 +523,11 @@ fn sonda_instalacao(p: &mut Placar, esperado: Option<&str>, instalado: &str) {
     );
 }
 
-/// O que há de errado na posse de um arquivo que só o root pode alterar.
+/// What is wrong with the ownership of a file only root may change.
 ///
-/// Descreve o problema em vez de ecoar uid, gid e modo: a saída da sonda vai
-/// para terminais e logs de quem a roda, e o número não diz o que corrigir.
+/// Describes the problem instead of echoing uid, gid and mode: the probe's
+/// output goes to the terminals and logs of whoever runs it, and the number
+/// does not say what to fix.
 fn problemas_de_posse(m: &std::fs::Metadata) -> Vec<&'static str> {
     let mut erros = Vec::new();
     if m.file_type().is_symlink() {
@@ -561,7 +563,7 @@ fn sonda_app(p: &mut Placar, conta: &str, app: &str, tipo: &str) {
         &[("lines", Tipo::Lista)],
     );
 
-    // A tela de scripts só oferece o que o preset do servidor libera.
+    // The scripts screen only offers what the server preset allows.
     if tipo == "node"
         && let Some(s) = p.sucesso(
             "scripts traz a política npm",
@@ -590,9 +592,9 @@ fn sonda_app(p: &mut Placar, conta: &str, app: &str, tipo: &str) {
         },
     );
 
-    // A visão do admin e a da conta são calculadas por caminhos diferentes, e
-    // já divergiram: um pid reaproveitado fazia o admin ver RUNNING um app
-    // morto. Têm de concordar.
+    // The admin's view and the account's are computed along different paths,
+    // and have diverged before: a reused pid made the admin see a dead app as
+    // RUNNING. They have to agree.
     let admin = core("admin", &["admin", "list"]).json().ok();
     let no_admin = admin
         .as_ref()
@@ -619,8 +621,8 @@ fn sonda_app(p: &mut Placar, conta: &str, app: &str, tipo: &str) {
         return;
     }
 
-    // O que o painel mostra tem de bater com o cgroup: um app RUNNING fora do
-    // próprio scope escapa da cota e some do netguard.
+    // What the panel shows has to match the cgroup: a RUNNING app outside its
+    // own scope escapes the quota and disappears from netguard.
     let pid = status.get("pid").and_then(Value::as_u64).unwrap_or(0);
     let cgroup = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap_or_default();
     let esperado = format!("/selynt-{conta}-{app}.scope");
@@ -636,7 +638,7 @@ fn sonda_app(p: &mut Placar, conta: &str, app: &str, tipo: &str) {
         },
     );
 
-    // O painel diz que serve; o socket tem de existir e ser um socket.
+    // The panel says it serves; the socket must exist and be a socket.
     let meta = std::fs::read_to_string(format!("/var/lib/selynt_panel/{conta}/.run/{app}.meta"))
         .unwrap_or_default();
     let socket = meta
@@ -655,8 +657,8 @@ fn sonda_app(p: &mut Placar, conta: &str, app: &str, tipo: &str) {
     );
 }
 
-/// A política npm tem de vir no formato que a tela espera, sem comando fora
-/// do catálogo.
+/// The npm policy must come in the format the page expects, with no command
+/// outside the catalog.
 fn politica_valida(v: &Value) -> Result<(), String> {
     let Some(comandos) = v.get("commands").and_then(Value::as_array) else {
         return Err("commands não é lista".to_string());
@@ -722,8 +724,8 @@ fn sonda_admin(p: &mut Placar) {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    // `fail` do diagnóstico é falha da sonda: é o próprio core dizendo que a
-    // instalação está quebrada. `warn` fica como informação.
+    // A diagnostic `fail` is a probe failure: it is the core itself saying the
+    // installation is broken. `warn` stays as information.
     let mut falhas = Vec::new();
     for i in &itens {
         let nivel = i.get("level").and_then(Value::as_str).unwrap_or("?");
@@ -747,8 +749,8 @@ fn sonda_admin(p: &mut Placar) {
 }
 
 fn sonda_autorizacao(p: &mut Placar, conta: &str) {
-    // Só root real instala ou remove. As contas de serviço têm de ser barradas
-    // aqui — e não nos comandos de leitura, que o painel precisa para andar.
+    // Only real root installs or removes. Service accounts must be stopped
+    // here — and not on read commands, which the panel needs to work.
     println!("\n-- autorização (o que TEM de ser recusado) --");
     p.recusa(
         "nobody não instala",
@@ -785,7 +787,7 @@ fn sonda_autorizacao(p: &mut Placar, conta: &str) {
         ERRO_SISTEMA,
     );
 
-    // O preset npm é do servidor inteiro: nem a conta nem o revendedor gravam.
+    // The npm preset is server-wide: neither the account nor the reseller writes it.
     let gravar = "admin save-npm-policy --commands install --ignore-scripts true";
     p.recusa(
         "conta comum não grava o preset npm",
@@ -803,8 +805,8 @@ fn sonda_autorizacao(p: &mut Placar, conta: &str) {
         None => println!("  info  sem revendedor com conta no sistema; caso não testado"),
     }
 
-    // As contas de serviço PRECISAM passar nos comandos de leitura (o CGI roda
-    // como elas); se isso quebrar, o painel para.
+    // Service accounts MUST pass on read commands (the CGI runs as them); if
+    // that breaks, the panel stops.
     p.sucesso(
         "apache lê como conta",
         &core_como("apache", conta, "list"),
@@ -812,7 +814,7 @@ fn sonda_autorizacao(p: &mut Placar, conta: &str) {
     );
 }
 
-/// Uma conta de revendedor que exista no sistema, para testar a recusa.
+/// A reseller account that exists on the system, to test the refusal.
 fn revendedor() -> Option<String> {
     let mut nomes: Vec<String> = std::fs::read_dir(DA_USERS)
         .ok()?

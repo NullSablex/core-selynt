@@ -446,8 +446,8 @@ fn main() {
         );
     }
 
-    // A política npm vale para todas as contas do servidor: revendedor, que
-    // passa no teste acima, não a altera.
+    // Server-wide policies apply to every account: a reseller, who passes the
+    // check above, does not change them.
     if matches!(
         cli.command,
         Commands::Admin {

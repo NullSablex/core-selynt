@@ -59,12 +59,12 @@ fn app_has_external_port(username: &str, name: &str, pid: u32) -> bool {
     has_external_listen(&pids, !crate::limits::bindguard::active())
 }
 
-/// O caminho do socket do app, recusando o start se não couber num
+/// The app's socket path, refusing the start if it does not fit in a
 /// `sockaddr_un`.
 ///
-/// Com o caminho de tamanho fixo isto só acontece com um diretório de estado
-/// absurdamente longo — mas, se acontecer, o erro tem de dizer o motivo. Antes
-/// o app subia, nunca conseguia escutar, e o painel só via "não ficou pronto".
+/// With the fixed-length path this only happens with an absurdly long state
+/// directory — but if it does, the error has to say why. Before, the app came
+/// up, never managed to listen, and the panel only saw "did not become ready".
 fn checked_socket_path(state_dir: &Path, meta: &AppMeta) -> PathBuf {
     let path = socket_path_for(state_dir, meta);
     if !crate::sys::state::socket_path_fits(&path) {
@@ -80,11 +80,11 @@ fn checked_socket_path(state_dir: &Path, meta: &AppMeta) -> PathBuf {
     path
 }
 
-/// Recusa subir uma entrada TypeScript num Node que não a executa.
+/// Refuses to start a TypeScript entry on a Node that cannot run it.
 ///
-/// Antes de o processo nascer: o Node 20, por exemplo, sobe e morre com
-/// `ERR_UNKNOWN_FILE_EXTENSION`, e o painel só via "não ficou pronto". Aqui o
-/// erro diz a versão e o que fazer.
+/// Before the process is born: Node 20, for instance, starts and dies with
+/// `ERR_UNKNOWN_FILE_EXTENSION`, and the panel only saw "did not become
+/// ready". Here the error states the version and what to do.
 fn refuse_unsupported_typescript(meta: &AppMeta) {
     if meta.app_type != "node" {
         return;
@@ -170,11 +170,11 @@ pub fn cmd_start(
 
     let socket_path = checked_socket_path(state_dir, &meta);
     let marker_path = state_dir.join(".proxy").join(&meta.host);
-    // O socket velho só pode ser apagado antes de o app nascer. Quando o
-    // prelúdio já lançou o app (`spawned_pid`), ele também já apagou o velho, e
-    // o que estiver ali agora é o socket novo: um app rápido o cria antes de
-    // chegarmos aqui, e apagá-lo deixava o painel esperando um socket que não
-    // voltaria — o app era dado como travado sem estar.
+    // The old socket may only be deleted before the app is born. When the
+    // prelude already launched the app (`spawned_pid`), it also deleted the
+    // old one, and whatever is there now is the new socket: a fast app creates
+    // it before we get here, and deleting it left the panel waiting for a
+    // socket that would never come back — the app was deemed hung when it was not.
     if spawned_pid.is_none() {
         let _ = std::fs::remove_file(&socket_path);
     }
@@ -193,7 +193,7 @@ pub fn cmd_start(
             None,
             None,
             crate::sys::state::account_is_isolated(state_dir),
-            // Já sem root: só o que a conta enxerga sozinha (ver `for_account`).
+            // Root already dropped: only what the account sees on its own (see `for_account`).
             &crate::limits::sockets::for_account(
                 state_dir,
                 username,
@@ -223,7 +223,7 @@ pub fn cmd_start(
 
     signal_sync();
 
-    // No ar: a falha anterior, se havia, já não diz nada sobre o app.
+    // Up: the previous failure, if any, no longer says anything about the app.
     crate::sys::state::clear_failure(state_dir, name);
     success(with_debug(json!({ "pid": pid }), dbg))
 }
@@ -271,7 +271,7 @@ pub fn spawn_into_scope(
 /// Each run starts empty: the panel shows what the app is saying *now*, and
 /// keeping the previous run's output made fixed errors look current.
 fn open_log_files(cwd: &Path, name: &str) -> (std::fs::File, std::fs::File) {
-    // Roda ainda como root, numa pasta da conta: nada aqui segue symlink.
+    // Still running as root, in an account folder: nothing here follows symlinks.
     let open = |path: &Path, which: &str| {
         rotate_log_if_needed(path);
         match crate::sys::fs::open_log_nofollow(path, true) {
@@ -564,16 +564,17 @@ struct WaitContext<'a> {
     meta_file: &'a Path,
 }
 
-/// Encerra tudo o que o app tem no ar: o processo acompanhado e todo o seu
+/// Ends everything the app has running: the tracked process and its whole
 /// scope.
 ///
-/// Matar só o pid acompanhado não basta: com isolamento esse pid é o do
-/// bubblewrap, que não repassa sinal ao filho. O app ficava vivo, órfão, com
-/// o scope ocupado — o painel o via parado e todo start seguinte falhava.
+/// Killing only the tracked pid is not enough: with isolation that pid is
+/// bubblewrap's, which does not forward signals to its child. The app stayed
+/// alive, orphaned, holding the scope — the panel saw it stopped and every
+/// following start failed.
 fn kill_app(ctx: &WaitContext<'_>) {
-    let mut alvos = crate::limits::usage::scope_pids(ctx.username, ctx.name);
-    alvos.push(ctx.pid);
-    for p in &alvos {
+    let mut targets = crate::limits::usage::scope_pids(ctx.username, ctx.name);
+    targets.push(ctx.pid);
+    for p in &targets {
         let _ = kill(to_nix_pid(*p), Signal::SIGTERM);
     }
     std::thread::sleep(KILL_GRACE);
@@ -585,12 +586,12 @@ fn kill_app(ctx: &WaitContext<'_>) {
     }
 }
 
-/// Encerra processos que sobraram no scope de um app que o painel dá como
-/// parado — resto de uma tentativa anterior que falhou sem limpar.
+/// Ends processes left in the scope of an app the panel considers stopped —
+/// leftovers of an earlier attempt that failed without cleaning up.
 ///
-/// Sem isso o scope continua carregado, o `systemd-run` recusa criar outro
-/// com o mesmo nome, e o app não volta mais. Só chamado depois de o status
-/// já ter dito que o app não está rodando.
+/// Without this the scope stays loaded, `systemd-run` refuses to create
+/// another with the same name, and the app never comes back. Only called
+/// after the status already said the app is not running.
 fn clear_orphan_scope(username: &str, name: &str) {
     let restos = crate::limits::usage::scope_pids(username, name);
     if restos.is_empty() {
@@ -616,13 +617,13 @@ fn clear_orphan_scope(username: &str, name: &str) {
         .status();
 }
 
-/// O andamento do app durante o start: CPU e memória do scope inteiro.
+/// The app's activity during start: CPU and memory of the whole scope.
 ///
-/// O pid acompanhado, com isolamento, é o do bubblewrap, que só espera o
-/// filho — CPU e memória dele não mudam nunca. Medir por ele fazia todo app
-/// isolado que levasse mais de ~10s para criar o socket ser dado como
-/// travado e morto, como aconteceu num boot com o servidor carregado. Sem
-/// scope (systemd indisponível), mede o próprio pid, como antes.
+/// The tracked pid, with isolation, is bubblewrap's, which only waits for its
+/// child — its CPU and memory never change. Measuring by it made every
+/// isolated app that took more than ~10s to create its socket be deemed hung
+/// and killed, as happened on a boot with the server under load. Without a
+/// scope (systemd unavailable), it measures the pid itself, as before.
 fn progress_snapshot(ctx: &WaitContext<'_>) -> Option<ProcessSnapshot> {
     crate::limits::usage::read_scope_usage(ctx.username, ctx.name).map_or_else(
         || read_proc_snapshot(ctx.pid),

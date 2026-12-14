@@ -21,8 +21,6 @@ pub fn cmd_admin_detect_nodes(dbg: Option<&Value>) -> ! {
     success(with_debug(json!({ "versions": versions }), dbg))
 }
 
-/// Collects every user's app metadata. Must run as root (before the privilege
-/// drop), because per-user state dirs are owned by their respective users.
 /// Describes one app from its `.app` file, for the admin overview.
 ///
 /// `None` when the file is not one — a stray name, or unreadable.
@@ -65,7 +63,7 @@ fn describe_app(run_dir: &Path, path: &Path, user: &str) -> Option<Value> {
     }))
 }
 
-/// A última falha registrada de um app, lida do `.run` da conta.
+/// An app's last recorded failure, read from the account's `.run`.
 fn read_failure_in(run_dir: &Path, name: &str) -> Value {
     run_dir.parent().map_or(Value::Null, |state| {
         crate::sys::state::read_failure(state, name)
@@ -73,6 +71,8 @@ fn read_failure_in(run_dir: &Path, name: &str) -> Value {
 }
 
 /// Every app on the server, for the administrator's overview.
+/// Collects every user's app metadata. Must run as root (before the privilege
+/// drop), because per-user state dirs are owned by their respective users.
 pub fn collect_admin_list() -> Vec<Value> {
     let mut apps = Vec::new();
 
@@ -128,10 +128,10 @@ pub fn save_default_isolated(isolated: bool) -> Result<Value, (String, String)> 
     Ok(json!({ "isolated": isolated }))
 }
 
-/// Grava a política npm do servidor em `etc/npm_policy`.
+/// Writes the server's npm policy to `etc/npm_policy`.
 ///
-/// Só o admin do servidor chega aqui (ver `caller_is_server_admin`): é uma
-/// política única, sem exceção por conta nem por revendedor.
+/// Only the server admin gets here (see `caller_is_server_admin`): a single
+/// policy, with no per-account or reseller exception.
 pub fn save_npm_policy(commands: &str, ignore_scripts: bool) -> Result<Value, (String, String)> {
     let policy = NpmPolicy::from_request(commands, ignore_scripts);
 
@@ -153,9 +153,9 @@ pub fn save_npm_policy(commands: &str, ignore_scripts: bool) -> Result<Value, (S
             format!("failed to write {}: {e}", file.display()),
         )
     })?;
-    // Legível por todos: quem consulta é a conta, depois da queda de privilégio.
-    // Do root, como o resto de `etc/`: o processo herda o grupo de quem chamou
-    // — a conta do admin —, e é o root quem responde por esta política.
+    // World-readable: the account reads it, after the privilege drop. Owned by
+    // root, like the rest of `etc/`: the process inherits the caller's group
+    // — the admin's account —, and root is who answers for this policy.
     let _ = std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644));
     let _ = crate::sys::fs::chown_path(&file, 0, 0);
 
@@ -194,13 +194,11 @@ pub fn cmd_binary_policy(dbg: Option<&Value>) -> ! {
     ))
 }
 
-/// A política npm em vigor, para a página do admin.
+/// The npm policy in force, for the admin page.
 pub fn cmd_npm_policy(dbg: Option<&Value>) -> ! {
     success(with_debug(crate::sys::state::npm_policy().to_json(), dbg))
 }
 
-/// Persists the user-selected Node.js runtimes (by detection index) into
-/// `{plugin}/etc/node_versions`. Runs as root before the privilege drop.
 /// Resolves the chosen indices into `<path> <version>` lines.
 ///
 /// Refuses two paths carrying the same version: the panel keys runtimes by
@@ -245,7 +243,8 @@ fn resolve_selection(indices: &[usize]) -> Result<Vec<String>, (String, String)>
     Ok(selected)
 }
 
-/// Persists the runtimes the administrator chose.
+/// Persists the user-selected Node.js runtimes (by detection index) into
+/// `{plugin}/etc/node_versions`. Runs as root before the privilege drop.
 pub fn save_node_versions(indices: &[usize]) -> Result<Value, (String, String)> {
     let selected = resolve_selection(indices)?;
 

@@ -1,40 +1,41 @@
-# Código de Conduta
+# Code of Conduct
 
-## Nosso compromisso
+**English** · [Português](CODE_OF_CONDUCT.pt-BR.md)
 
-Nos comprometemos a manter um ambiente aberto, respeitoso e acolhedor para todos
-os participantes, independentemente de nível de experiência, origem, identidade
-ou quaisquer outras características pessoais.
+## Our pledge
 
-## Comportamentos esperados
+We pledge to keep an open, respectful and welcoming environment for every
+participant, regardless of experience level, background, identity or any other
+personal characteristic.
 
-- Usar linguagem respeitosa e inclusiva.
-- Aceitar críticas construtivas com abertura.
-- Focar no que é melhor para o projeto e para a comunidade.
-- Demonstrar empatia com outros membros.
+## Expected behaviour
 
-## Comportamentos inaceitáveis
+- Use respectful and inclusive language.
+- Accept constructive criticism with openness.
+- Focus on what is best for the project and the community.
+- Show empathy towards other members.
 
-- Linguagem ou imagens ofensivas, ataques pessoais ou políticos.
-- Assédio público ou privado de qualquer forma.
-- Publicar informações privadas de terceiros sem permissão.
-- Depreciar, hostilizar ou rejeitar uma contribuição *pelo simples fato* de ter
-  sido feita com auxílio de IA. A contribuição é avaliada pelo seu mérito, não
-  pela ferramenta usada para produzi-la (ver [AI-POLICY.md](AI-POLICY.md)).
-- Qualquer conduta que razoavelmente possa ser considerada inadequada.
+## Unacceptable behaviour
 
-## Aplicação
+- Offensive language or imagery, personal or political attacks.
+- Public or private harassment of any kind.
+- Publishing others' private information without permission.
+- Belittling, being hostile to or rejecting a contribution *merely because* it
+  was made with the help of AI. A contribution is judged on its merit, not on
+  the tool used to produce it (see [AI-POLICY.md](AI-POLICY.md)).
+- Any conduct that could reasonably be considered inappropriate.
 
-Instâncias de comportamento abusivo podem ser reportadas abrindo uma
-[issue](https://github.com/NullSablex/core-selynt/issues) ou entrando em contato
-diretamente com o mantenedor. Todas as reclamações serão analisadas e
-investigadas com discrição.
+## Enforcement
 
-O mantenedor reserva-se o direito de remover, editar ou rejeitar comentários,
-commits, issues e outras contribuições que não estejam alinhados com este código
-de conduta.
+Instances of abusive behaviour may be reported by opening an
+[issue](https://github.com/NullSablex/core-selynt/issues) or by contacting the
+maintainer directly. All complaints will be reviewed and investigated
+discreetly.
 
-## Atribuição
+The maintainer reserves the right to remove, edit or reject comments, commits,
+issues and other contributions that are not aligned with this code of conduct.
 
-Este código de conduta é adaptado do
-[Contributor Covenant](https://www.contributor-covenant.org), versão 2.1.
+## Attribution
+
+This code of conduct is adapted from the
+[Contributor Covenant](https://www.contributor-covenant.org), version 2.1.

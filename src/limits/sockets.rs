@@ -1,24 +1,25 @@
-//! Quais sockets de serviço um app isolado alcança.
+//! Which service sockets an isolated app reaches.
 //!
-//! O sandbox esconde o sistema inteiro; os sockets entram um a um, por três
-//! origens, nesta ordem de autoridade:
+//! The sandbox hides the whole system; sockets come in one by one, from three
+//! sources, in this order of authority:
 //!
-//! 1. **Recusa fixa** — vale contra tudo, inclusive contra o admin. Socket
-//!    atendido por processo root é plano de controle (systemd, dbus, o próprio
-//!    `DirectAdmin`, o servidor web, docker) e conectar nele é meio caminho para
-//!    root. Além dele, uma lista de caminhos de serviços que não rodam como root
-//!    mas não são para clientes (dovecot, rspamd, os sockets do painel).
-//! 2. **Por conta, automático** — o que o `DirectAdmin` entrega por conta (o
-//!    Redis em `~/.redis`, por exemplo): socket dentro da home, com arquivo e
-//!    processo da própria conta. Não dá ao app nada que a conta já não tenha
-//!    fora do sandbox, e cobre sozinho o que o DA passar a oferecer por conta.
-//! 3. **Global** — bancos de dados, um serviço para todas as contas, com
-//!    autenticação própria: os caminhos conhecidos, o que o `my.cnf` do DA
-//!    declara e o que o admin acrescentar. O admin também pode desligar
-//!    qualquer um deles.
+//! 1. **Fixed refusal** — applies against everything, the admin included. A
+//!    socket served by a root process is a control plane (systemd, dbus,
+//!    `DirectAdmin` itself, the web server, docker), and connecting to it is
+//!    halfway to root. Besides that, a list of paths of services that do not
+//!    run as root but are not meant for customers (dovecot, rspamd, the
+//!    panel's own sockets).
+//! 2. **Per account, automatic** — what `DirectAdmin` provides per account
+//!    (Redis in `~/.redis`, for instance): a socket inside the home, with file
+//!    and process of the account itself. It gives the app nothing the account
+//!    does not already have outside the sandbox, and covers on its own whatever
+//!    DA starts offering per account.
+//! 3. **Global** — databases, one service for every account, with their own
+//!    authentication: the known paths, what DA's `my.cnf` declares and what
+//!    the admin adds. The admin can also turn any of them off.
 //!
-//! A checagem de quem atende o socket lê o `/proc` de todos os processos, então
-//! roda do lado root do comando.
+//! Checking who serves a socket reads every process's `/proc`, so it runs on
+//! the root side of the command.
 
 use std::collections::{HashMap, HashSet};
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
@@ -28,25 +29,25 @@ use serde_json::{Value, json};
 
 use crate::sys::state::{PLUGIN_PATH, STATE_BASE};
 
-/// Caminhos conhecidos de bancos de dados, ligados por padrão.
+/// Known database socket paths, enabled by default.
 pub const BUILTIN: [&str; 7] = [
-    // MariaDB/MySQL: o do DirectAdmin, os dos pacotes Debian/RHEL e o legado.
+    // MariaDB/MySQL: DirectAdmin's, the Debian/RHEL packages' and the legacy one.
     "/var/lib/mysql/mysql.sock",
     "/run/mysql/mysql.sock",
     "/run/mysqld/mysqld.sock",
     "/var/run/mysqld/mysqld.sock",
     "/tmp/mysql.sock",
-    // PostgreSQL, porta padrão.
+    // PostgreSQL, default port.
     "/run/postgresql/.s.PGSQL.5432",
     "/var/run/postgresql/.s.PGSQL.5432",
 ];
 
-/// Onde o `DirectAdmin` declara o socket do banco que ele administra.
+/// Where `DirectAdmin` declares the socket of the database it manages.
 const DA_MY_CNF: &str = "/usr/local/directadmin/conf/my.cnf";
 
-/// Caminhos recusados sempre, comparados com o caminho real (sem links).
-/// Terminado em `*`, vale como prefixo de texto (`lsws-<sufixo>`); senão, o
-/// próprio caminho e tudo abaixo dele.
+/// Paths always refused, compared with the real path (links resolved).
+/// Ending in `*`, it is a text prefix (`lsws-<suffix>`); otherwise the path
+/// itself and everything below it.
 const REFUSED: [&str; 20] = [
     "/run/systemd",
     "/run/dbus",
@@ -70,18 +71,18 @@ const REFUSED: [&str; 20] = [
     PLUGIN_PATH,
 ];
 
-/// Por que um socket é recusado.
+/// Why a socket is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
-    /// Atendido por um processo root.
+    /// Served by a root process.
     ServedByRoot,
-    /// Na lista fixa de caminhos.
+    /// On the fixed list of paths.
     Listed,
-    /// Ninguém escuta nele agora, então não há como saber quem atende.
+    /// Nobody listens on it right now, so there is no knowing who serves it.
     NotListening,
-    /// O caminho não existe ou não é um socket.
+    /// The path does not exist or is not a socket.
     NotASocket,
-    /// Socket na home de uma conta: entra sozinho, só para ela.
+    /// A socket in an account's home: comes in on its own, for that account only.
     PerAccount,
 }
 
@@ -97,14 +98,14 @@ impl Refusal {
     }
 }
 
-/// Os sockets em escuta no servidor: caminho real → uid do processo que atende.
-/// `None` quando nenhum processo visível tem o socket aberto.
+/// The listening sockets on the server: real path → uid of the serving process.
+/// `None` when no visible process has the socket open.
 pub struct Inventory {
     serving: HashMap<PathBuf, Option<u32>>,
 }
 
 impl Inventory {
-    /// Lê `/proc/net/unix` e, para cada socket em escuta, quem o tem aberto.
+    /// Reads `/proc/net/unix` and, for each listening socket, who has it open.
     pub fn scan() -> Self {
         let listening =
             listening_sockets(&std::fs::read_to_string("/proc/net/unix").unwrap_or_default());
@@ -130,14 +131,14 @@ impl Inventory {
         }
     }
 
-    /// Quem atende o socket; `None` também quando ninguém escuta nele.
+    /// Who serves the socket; also `None` when nobody listens on it.
     fn server_of(&self, real: &Path) -> Option<u32> {
         self.serving.get(real).copied().flatten()
     }
 }
 
-/// `/proc/net/unix`: só os em escuta (`__SO_ACCEPTCON`) com caminho no sistema
-/// de arquivos — os abstratos (`@…`) não passam pelo mount namespace.
+/// `/proc/net/unix`: only listening ones (`__SO_ACCEPTCON`) with a filesystem
+/// path — abstract ones (`@…`) do not go through the mount namespace.
 fn listening_sockets(table: &str) -> Vec<(u64, PathBuf)> {
     table
         .lines()
@@ -148,7 +149,7 @@ fn listening_sockets(table: &str) -> Vec<(u64, PathBuf)> {
                 return None;
             }
             let ino = f[6].parse().ok()?;
-            // O caminho pode ter espaço: é tudo o que vem depois do 7º campo.
+            // The path may contain spaces: it is everything after the 7th field.
             let mut resto = l.trim_start();
             for _ in 0..7 {
                 let fim = resto.find(char::is_whitespace)?;
@@ -159,8 +160,8 @@ fn listening_sockets(table: &str) -> Vec<(u64, PathBuf)> {
         .collect()
 }
 
-/// Inode do socket → uid do processo que o tem aberto. Um processo root entre
-/// os donos vence: basta um atendendo como root para o socket ser recusado.
+/// Socket inode → uid of the process holding it open. A root process among
+/// the owners wins: one serving as root is enough for the socket to be refused.
 fn socket_owners(wanted: &HashSet<u64>) -> HashMap<u64, u32> {
     let mut out: HashMap<u64, u32> = HashMap::new();
     let Ok(procs) = std::fs::read_dir("/proc") else {
@@ -207,7 +208,7 @@ fn listed(real: &Path) -> bool {
     })
 }
 
-/// A recusa fixa, que vale contra qualquer origem.
+/// The fixed refusal, which applies against any source.
 fn refusal(real: &Path, inv: &Inventory) -> Option<Refusal> {
     if listed(real) {
         return Some(Refusal::Listed);
@@ -219,12 +220,12 @@ fn refusal(real: &Path, inv: &Inventory) -> Option<Refusal> {
     }
 }
 
-/// O que o admin configurou, em `etc/sockets.json`.
+/// What the admin configured, in `etc/sockets.json`.
 #[derive(Default, Debug, PartialEq, Eq)]
 pub struct AdminConfig {
     /// Sockets globais acrescentados.
     pub allow: Vec<String>,
-    /// Sockets desligados — de qualquer origem.
+    /// Sockets turned off — from any source.
     pub deny: Vec<String>,
 }
 
@@ -268,7 +269,7 @@ impl AdminConfig {
     }
 }
 
-/// O socket declarado no `my.cnf` do `DirectAdmin` (`socket=...`).
+/// The socket declared in `DirectAdmin`'s `my.cnf` (`socket=...`).
 fn da_declared(conf: &str) -> Vec<String> {
     conf.lines()
         .filter_map(|l| {
@@ -279,7 +280,7 @@ fn da_declared(conf: &str) -> Vec<String> {
         .collect()
 }
 
-/// De onde vem um socket permitido.
+/// Where an allowed socket comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
     Builtin,
@@ -299,8 +300,8 @@ impl Origin {
     }
 }
 
-/// Um socket que entra no sandbox: o caminho real e, se diferente, o caminho
-/// pelo qual ele é anunciado (recriado como link lá dentro).
+/// A socket that enters the sandbox: the real path and, if different, the path
+/// it is advertised under (recreated as a link inside).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Granted {
     pub real: PathBuf,
@@ -308,16 +309,16 @@ pub struct Granted {
     pub origin: Origin,
 }
 
-/// A conta para quem os sockets são resolvidos.
+/// The account the sockets are resolved for.
 pub struct Account<'a> {
     pub uid: u32,
     pub home: &'a Path,
-    /// Diretórios das aplicações da conta: socket dentro deles é de outro app,
-    /// e o isolamento existe justamente para separar os apps.
+    /// The account's app directories: a socket inside them belongs to another
+    /// app, and isolation exists precisely to keep apps apart.
     pub app_dirs: &'a [PathBuf],
 }
 
-/// Os sockets globais candidatos, com a origem de cada um.
+/// The candidate global sockets, each with its source.
 fn global_candidates(cfg: &AdminConfig, da_conf: &str) -> Vec<(String, Origin)> {
     let mut out: Vec<(String, Origin)> = BUILTIN
         .iter()
@@ -336,7 +337,7 @@ fn is_socket(p: &Path) -> bool {
     std::fs::metadata(p).is_ok_and(|m| m.file_type().is_socket())
 }
 
-/// Resolve o que a conta alcança. Sem efeito colateral: só lê.
+/// Resolves what the account reaches. No side effects: it only reads.
 pub fn resolve(
     acct: &Account<'_>,
     cfg: &AdminConfig,
@@ -354,7 +355,7 @@ pub fn resolve(
         if !is_socket(&real) || refusal(&real, inv).is_some() || cfg.denies(&announced, &real) {
             continue;
         }
-        // Global é serviço do sistema: nada da home de uma conta.
+        // Global means a system service: nothing from an account's home.
         if real.starts_with("/home") {
             continue;
         }
@@ -371,8 +372,8 @@ pub fn resolve(
         if !real.starts_with(acct.home) || acct.app_dirs.iter().any(|d| real.starts_with(d)) {
             continue;
         }
-        let dono_arquivo = std::fs::metadata(real).ok().map(|m| m.uid());
-        if *server != Some(acct.uid) || dono_arquivo != Some(acct.uid) {
+        let file_owner = std::fs::metadata(real).ok().map(|m| m.uid());
+        if *server != Some(acct.uid) || file_owner != Some(acct.uid) {
             continue;
         }
         if listed(real) || cfg.denies(real, real) || !seen.insert(real.clone()) {
@@ -387,7 +388,7 @@ pub fn resolve(
     out
 }
 
-/// Atalho do lado root: lê o servidor e a configuração e resolve.
+/// Root-side shortcut: reads the server and the configuration, then resolves.
 pub fn resolve_for(uid: u32, home: &Path, app_dirs: &[PathBuf]) -> Vec<Granted> {
     let acct = Account {
         uid,
@@ -398,9 +399,9 @@ pub fn resolve_for(uid: u32, home: &Path, app_dirs: &[PathBuf]) -> Vec<Granted> 
     resolve(&acct, &AdminConfig::load(), &da, &Inventory::scan())
 }
 
-/// Os sockets da conta dona de `state_dir`. Chamado do lado root; depois da
-/// queda de privilégio a leitura do `/proc` não vê os processos de outros
-/// usuários e todo socket global fica de fora — falha fechada.
+/// The sockets of the account owning `state_dir`. Called on the root side;
+/// after the privilege drop, reading `/proc` does not see other users'
+/// processes and every global socket is left out — failing closed.
 pub fn for_account(state_dir: &Path, username: &str, uid: u32) -> Vec<Granted> {
     let Some(home) = crate::sys::auth::lookup_home(username) else {
         return Vec::new();
@@ -408,7 +409,7 @@ pub fn for_account(state_dir: &Path, username: &str, uid: u32) -> Vec<Granted> {
     resolve_for(uid, Path::new(&home), &app_dirs(state_dir))
 }
 
-/// Os diretórios das aplicações da conta, para [`resolve_for`].
+/// The account's application directories, for [`resolve_for`].
 pub fn app_dirs(state_dir: &Path) -> Vec<PathBuf> {
     crate::sys::state::list_app_names(state_dir)
         .iter()
@@ -417,14 +418,14 @@ pub fn app_dirs(state_dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Como um socket entra no sandbox.
+/// How a socket enters the sandbox.
 #[derive(Debug, PartialEq)]
 enum MountKind<'a> {
-    /// O diretório inteiro: em `/run`, e sem nenhum outro socket que não seja
-    /// permitido. Sobrevive ao serviço reiniciar e recriar o socket.
+    /// The whole directory: under `/run`, with no other socket that is not
+    /// allowed. Survives the service restarting and recreating the socket.
     Dir(&'a Path),
-    /// Só o arquivo: o diretório guarda mais coisa (o datadir do MariaDB, os
-    /// dados do Redis da conta) ou outros sockets.
+    /// Just the file: the directory holds more (MariaDB's datadir, the
+    /// account's Redis data) or other sockets.
     File(&'a Path),
 }
 
@@ -435,30 +436,30 @@ fn mount_kind<'a>(real: &'a Path, granted: &HashSet<&Path>) -> MountKind<'a> {
     if !dir.starts_with("/run") || dir == Path::new("/run") {
         return MountKind::File(real);
     }
-    let so_permitidos = std::fs::read_dir(dir).is_ok_and(|rd| {
+    let only_allowed = std::fs::read_dir(dir).is_ok_and(|rd| {
         rd.flatten().all(|e| {
             let p = e.path();
             !e.file_type().is_ok_and(|t| t.is_socket()) || granted.contains(p.as_path())
         })
     });
-    if so_permitidos {
+    if only_allowed {
         MountKind::Dir(dir)
     } else {
         MountKind::File(real)
     }
 }
 
-/// Os argumentos do bwrap para os sockets concedidos. Só leitura: o kernel não
-/// recusa `connect()` em montagem só leitura (a recusa vale para arquivo,
-/// diretório e link), e o app não pode apagar nem trocar o socket.
+/// The bwrap arguments for the granted sockets. Read-only: the kernel does not
+/// refuse `connect()` on a read-only mount (the refusal applies to files,
+/// directories and links), and the app cannot delete or swap the socket.
 ///
-/// Antes deles, cobre com `/dev/null` todo socket em escuta que chegaria ao app
-/// de carona com um caminho de sistema montado inteiro — `/usr` traz junto
-/// `/usr/local/directadmin` e `/usr/local/lsws*`, com os sockets de controle
-/// do DA e do servidor web. Coberto, o `connect()` é recusado.
+/// Before them, covers with `/dev/null` every listening socket that would
+/// reach the app riding along with a system path mounted whole — `/usr` brings
+/// `/usr/local/directadmin` and `/usr/local/lsws*`, with DA's and the web
+/// server's control sockets. Covered, `connect()` is refused.
 pub fn bwrap_args(granted: &[Granted]) -> Vec<PathBuf> {
     let reais: HashSet<&Path> = granted.iter().map(|g| g.real.as_path()).collect();
-    let mut montados: HashSet<PathBuf> = HashSet::new();
+    let mut mounted: HashSet<PathBuf> = HashSet::new();
     let mut args: Vec<PathBuf> = Vec::new();
     let tabela = std::fs::read_to_string("/proc/net/unix").unwrap_or_default();
     let reais_em_escuta = listening_sockets(&tabela)
@@ -468,21 +469,21 @@ pub fn bwrap_args(granted: &[Granted]) -> Vec<PathBuf> {
         args.extend(["--ro-bind".into(), PathBuf::from("/dev/null"), p]);
     }
     for g in granted {
-        let origem = match mount_kind(&g.real, &reais) {
+        let source = match mount_kind(&g.real, &reais) {
             MountKind::Dir(d) | MountKind::File(d) => d.to_path_buf(),
         };
-        if montados.insert(origem.clone()) {
-            args.extend(["--ro-bind".into(), origem.clone(), origem]);
+        if mounted.insert(source.clone()) {
+            args.extend(["--ro-bind".into(), source.clone(), source]);
         }
-        if g.announced != g.real && montados.insert(g.announced.clone()) {
+        if g.announced != g.real && mounted.insert(g.announced.clone()) {
             args.extend(["--symlink".into(), g.real.clone(), g.announced.clone()]);
         }
     }
     args
 }
 
-/// Os sockets em escuta, já resolvidos, que ficam sob um caminho de sistema
-/// montado e não foram concedidos.
+/// The listening sockets, already resolved, that sit under a mounted system
+/// path and were not granted.
 fn hidden(
     listening: impl Iterator<Item = PathBuf>,
     granted: &HashSet<&Path>,
@@ -496,7 +497,7 @@ fn hidden(
     out
 }
 
-/// Valida um socket que o admin quer acrescentar.
+/// Validates a socket the admin wants to add.
 pub fn check_admin_add(path: &str, inv: &Inventory) -> Result<PathBuf, Refusal> {
     let p = Path::new(path);
     if !p.is_absolute() {
@@ -506,7 +507,7 @@ pub fn check_admin_add(path: &str, inv: &Inventory) -> Result<PathBuf, Refusal> 
     if !is_socket(&real) {
         return Err(Refusal::NotASocket);
     }
-    // Socket na home é da conta: entra sozinho, por conta, e só para ela.
+    // A socket in a home belongs to the account: it comes in by itself, for that account only.
     if real.starts_with("/home") {
         return Err(Refusal::PerAccount);
     }
@@ -523,7 +524,7 @@ fn save(cfg: &AdminConfig) -> Result<(), (String, String)> {
         .map_err(|e| ("write_failed".into(), format!("{e:#}")))
 }
 
-/// `admin socket-allow`: acrescenta um socket global, se passar na recusa fixa.
+/// `admin socket-allow`: adds a global socket, if it passes the fixed refusal.
 pub fn admin_allow(path: &str) -> Result<Value, (String, String)> {
     let real = check_admin_add(path, &Inventory::scan())
         .map_err(|r| (r.code().to_string(), format!("{path}: {}", r.code())))?;
@@ -536,7 +537,7 @@ pub fn admin_allow(path: &str) -> Result<Value, (String, String)> {
     Ok(json!({ "path": path, "real": real }))
 }
 
-/// `admin socket-deny`: desliga um socket, de qualquer origem.
+/// `admin socket-deny`: turns a socket off, from any source.
 pub fn admin_deny(path: &str) -> Result<Value, (String, String)> {
     if !Path::new(path).is_absolute() {
         return Err((
@@ -553,7 +554,7 @@ pub fn admin_deny(path: &str) -> Result<Value, (String, String)> {
     Ok(json!({ "path": path }))
 }
 
-/// `admin socket-reset`: volta ao padrão (tira das duas listas).
+/// `admin socket-reset`: back to the default (removed from both lists).
 pub fn admin_reset(path: &str) -> Result<Value, (String, String)> {
     let mut cfg = AdminConfig::load();
     cfg.allow.retain(|a| a != path);
@@ -562,10 +563,10 @@ pub fn admin_reset(path: &str) -> Result<Value, (String, String)> {
     Ok(json!({ "path": path }))
 }
 
-/// `admin sockets`: todos os sockets em escuta no servidor, classificados.
+/// `admin sockets`: every listening socket on the server, classified.
 ///
-/// É a listagem de controle: o que entra (e por quê), o que é recusado sempre
-/// (e por quê) e o que o admin poderia acrescentar.
+/// The control listing: what comes in (and why), what is always refused (and
+/// why) and what the admin could add.
 pub fn admin_list() -> Value {
     let inv = Inventory::scan();
     let cfg = AdminConfig::load();
@@ -579,36 +580,36 @@ pub fn admin_list() -> Value {
         .serving
         .iter()
         .map(|(real, server)| {
-            let da_conta = real.starts_with("/home")
+            let is_account_socket = real.starts_with("/home")
                 && std::fs::metadata(real).ok().map(|m| m.uid()) == *server;
-            let (status, motivo, origem, anunciado) = match (refusal(real, &inv), globais.get(real))
-            {
-                (Some(r), _) => ("refused", Some(r.code()), None, None),
-                (None, Some((p, o))) => {
-                    let st = if cfg.denies(Path::new(p), real) {
-                        "disabled"
-                    } else {
-                        "allowed"
-                    };
-                    (st, None, Some(o.as_str()), Some(p.clone()))
-                }
-                (None, None) if da_conta => {
-                    let st = if cfg.denies(real, real) {
-                        "disabled"
-                    } else {
-                        "allowed"
-                    };
-                    (st, None, Some(Origin::Account.as_str()), None)
-                }
-                (None, None) => ("available", None, None, None),
-            };
+            let (status, reason_code, source, anunciado) =
+                match (refusal(real, &inv), globais.get(real)) {
+                    (Some(r), _) => ("refused", Some(r.code()), None, None),
+                    (None, Some((p, o))) => {
+                        let st = if cfg.denies(Path::new(p), real) {
+                            "disabled"
+                        } else {
+                            "allowed"
+                        };
+                        (st, None, Some(o.as_str()), Some(p.clone()))
+                    }
+                    (None, None) if is_account_socket => {
+                        let st = if cfg.denies(real, real) {
+                            "disabled"
+                        } else {
+                            "allowed"
+                        };
+                        (st, None, Some(Origin::Account.as_str()), None)
+                    }
+                    (None, None) => ("available", None, None, None),
+                };
             json!({
                 "path": real,
                 "announced": anunciado,
                 "server_uid": server,
                 "status": status,
-                "reason": motivo,
-                "origin": origem,
+                "reason": reason_code,
+                "origin": source,
             })
         })
         .collect();
@@ -677,7 +678,7 @@ mod tests {
         assert_eq!(AdminConfig::parse("lixo"), AdminConfig::default());
     }
 
-    /// Diretório temporário com um socket em escuta de verdade.
+    /// Temporary directory with a real listening socket.
     struct Tmp {
         dir: PathBuf,
         _l: Vec<std::os::unix::net::UnixListener>,
@@ -733,8 +734,8 @@ mod tests {
         assert_eq!(check_admin_add("rel.sock", &inv), Err(Refusal::NotASocket));
     }
 
-    /// Por conta: só dentro da home, de arquivo e processo da conta, fora dos
-    /// diretórios dos apps. Global: o que o admin acrescentou, menos o negado.
+    /// Per account: only inside the home, file and process of the account,
+    /// outside the app directories. Global: what the admin added, minus denied.
     #[test]
     fn resolves_account_and_global_sockets() {
         let t = tmp(
@@ -771,7 +772,7 @@ mod tests {
         };
         let g = resolve(&acct, &cfg, "", &inv);
         let reais: Vec<&Path> = g.iter().map(|x| x.real.as_path()).collect();
-        // O temporário fica fora de /home, então o global entra normalmente.
+        // The temp dir is outside /home, so the global one comes in normally.
         assert!(reais.contains(&p("svc/db.sock").as_path()), "{g:?}");
         assert!(
             reais.contains(&p("home/.redis/redis.sock").as_path()),
@@ -791,8 +792,8 @@ mod tests {
         assert_eq!(mount_kind(p, &none), MountKind::File(p));
     }
 
-    /// Socket de carona num caminho de sistema montado é coberto; o concedido e
-    /// o que fica fora dos caminhos de sistema, não.
+    /// A socket riding along on a mounted system path is covered; the granted
+    /// one and one outside the system paths are not.
     #[test]
     fn hides_sockets_riding_on_system_paths() {
         let em_escuta = [
@@ -822,8 +823,8 @@ mod tests {
             announced: "/var/lib/mysql/mysql.sock".into(),
             origin: Origin::Builtin,
         }];
-        // Os primeiros argumentos podem ser as coberturas dos sockets da máquina
-        // que roda o teste; o que importa aqui é o fim.
+        // The first arguments may be covers for the sockets of the machine
+        // running the test; what matters here is the end.
         let todos: Vec<String> = bwrap_args(&g)
             .iter()
             .map(|p| p.to_string_lossy().into_owned())

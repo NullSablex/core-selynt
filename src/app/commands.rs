@@ -60,7 +60,7 @@ pub fn cmd_list(state_dir: &Path, dbg: Option<&Value>) -> ! {
         if !meta.node_version.is_empty() {
             app["node_version"] = json!(meta.node_version);
         }
-        // Para a tela alertar: por que caiu, e se caiu sem ninguém pedir.
+        // For the page to warn: why it went down, and whether it did so unasked.
         app["last_error"] = crate::sys::state::read_failure(state_dir, name);
         app["unexpected_stop"] = json!(crate::sys::state::stopped_unexpectedly(
             state_dir, name, &status
@@ -102,7 +102,7 @@ pub fn cmd_stop(state_dir: &Path, name: &str, timeout_secs: u64, dbg: Option<&Va
 
     // Clear boot-recovery intent — user explicitly stopped this app.
     let _ = std::fs::remove_file(state_dir.join(".run").join(format!("{name}.enabled")));
-    // Parado de propósito: um alerta de falha antiga não vale mais.
+    // Stopped on purpose: an old failure alert no longer applies.
     crate::sys::state::clear_failure(state_dir, name);
 
     signal_sync();
@@ -289,11 +289,11 @@ pub fn cmd_set_isolated(isolated: bool, switch: &IsolationSwitch, dbg: Option<&V
     ))
 }
 
-/// Por que o `entry` não pode ser aceito, ou `Ok(())`.
+/// Why the `entry` cannot be accepted, or `Ok(())`.
 ///
-/// Usada pelo prelúdio root *antes* de gravar o `.app` e pelo comando depois da
-/// queda de privilégio: uma regra só, para os dois lados não discordarem sobre
-/// o que é aceitável.
+/// Used by the root prelude *before* writing the `.app` and by the command
+/// after the privilege drop: a single rule, so the two sides do not disagree
+/// about what is acceptable.
 pub fn entry_refusal(state_dir: &Path, name: &str, entry: &str) -> Result<(), (String, String)> {
     let Ok(meta) = load_app_meta(state_dir, name) else {
         return Err(("app_not_found".into(), format!("app '{name}' not found")));
@@ -304,8 +304,9 @@ pub fn entry_refusal(state_dir: &Path, name: &str, entry: &str) -> Result<(), (S
             "entry must not contain '/', '..' or null bytes".into(),
         ));
     }
-    // Apontar para um arquivo inexistente deixaria a aplicação sem subir, e o
-    // erro só apareceria no próximo start — longe de onde a escolha foi feita.
+    // Pointing at a missing file would leave the application unable to start,
+    // and the error would only show at the next start — far from where the
+    // choice was made.
     if !PathBuf::from(&meta.cwd).join(entry).is_file() {
         return Err((
             "entry_not_found".into(),
@@ -315,26 +316,27 @@ pub fn entry_refusal(state_dir: &Path, name: &str, entry: &str) -> Result<(), (S
     Ok(())
 }
 
-/// Troca o arquivo de entrada da aplicação.
+/// Changes the application's entry file.
 ///
-/// O `entry` era decidido na criação e ficava assim para sempre: quem escolheu
-/// `index.js` e depois migrou para `app.mjs`, ou de JavaScript para TypeScript,
-/// não tinha como dizer isso ao painel — só recriando a aplicação.
+/// The `entry` used to be decided at creation and stay that way forever:
+/// someone who chose `index.js` and later moved to `app.mjs`, or from
+/// JavaScript to TypeScript, had no way to tell the panel — only recreating
+/// the application.
 ///
-/// Recusa arquivo que não existe. O caminho é resolvido dentro do diretório da
-/// aplicação, e a validação é a mesma do `add`: sem `/`, sem `..`, sem bytes
-/// nulos — o valor vai para o `.app`, que é lido linha a linha, e uma quebra de
-/// linha ali forjaria outras chaves.
+/// Refuses a file that does not exist. The path is resolved inside the
+/// application directory, and the validation is the same as `add`'s: no `/`,
+/// no `..`, no null bytes — the value goes into the `.app`, read line by line,
+/// and a line break there would forge other keys.
 pub fn cmd_set_entry(state_dir: &Path, name: &str, entry: &str, dbg: Option<&Value>) -> ! {
-    // Já recusado no prelúdio, antes da gravação; repetido aqui porque o comando
-    // não pode depender de quem o chamou ter feito a verificação.
+    // Already refused in the prelude, before writing; repeated here because the
+    // command cannot rely on its caller having done the check.
     if let Err((code, msg)) = entry_refusal(state_dir, name, entry) {
         user_error(&code, &msg);
     }
 
-    // Escrito pelo prelúdio root — a conta não altera o `.app` por conta própria.
+    // Written by the root prelude — the account does not change the `.app` on its own.
 
-    // O processo em execução continua com o arquivo antigo até reiniciar.
+    // The running process keeps the old file until restarted.
     let (status, _, _) = get_status(state_dir, name);
     let restart_required = status == "RUNNING";
 
@@ -456,16 +458,16 @@ fn remove_run_state(state_dir: &Path, name: &str, meta: &AppMeta) {
     let active_socket = crate::sys::state::active_socket_path(state_dir, meta);
 
     let run_dir = state_dir.join(".run");
-    // `job` e `job.log` guardam a última execução npm: sem removê-los aqui, um
-    // app recriado com o mesmo nome herdaria o resultado do anterior.
+    // `job` and `job.log` hold the last npm run: without removing them here, an
+    // app recreated under the same name would inherit the previous one's result.
     for ext in &["pid", "meta", "enabled", "job", "job.log", "last_error"] {
         let _ = std::fs::remove_file(run_dir.join(format!("{name}.{ext}")));
     }
 
     let _ = std::fs::remove_file(&active_socket);
     let _ = std::fs::remove_file(crate::sys::state::socket_path_for(state_dir, meta));
-    // O diretório do layout atual e o do anterior (`.sockets/<nome>`), que um
-    // app criado antes da troca ainda pode ter deixado.
+    // The directory of the current layout and of the previous one
+    // (`.sockets/<name>`), which an app created before the change may have left.
     if let Some(dir) = crate::sys::state::socket_path_for(state_dir, meta).parent() {
         let _ = std::fs::remove_dir(dir);
     }
@@ -645,16 +647,15 @@ pub fn cmd_scripts(state_dir: &Path, name: &str, dbg: Option<&Value>) -> ! {
     names.sort();
 
     let deps = dependency_state(Path::new(&meta.cwd), &parsed);
-    // A política vai junto: a tela só oferece o que o servidor libera, e sabe
-    // se os scripts de instalação estão desligados para explicar a falha de
-    // pacote nativo.
+    // The policy goes along: the page only offers what the server allows, and
+    // knows whether install scripts are off to explain a native package failure.
     success(with_debug(
         json!({
             "scripts": names,
             "deps": deps,
             "policy": crate::sys::state::npm_policy().to_json(),
-            // Os módulos nativos são o que precisa ser recompilado quando a
-            // versão do Node muda; a tela avisa antes de aplicar a troca.
+            // Native modules are what needs rebuilding when the Node version
+            // changes; the page warns before applying the switch.
             "native_packages": super::job::native_packages(Path::new(&meta.cwd)),
         }),
         dbg,

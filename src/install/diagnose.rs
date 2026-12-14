@@ -324,9 +324,9 @@ fn check_templates(r: &mut Report) {
         std::fs::read_to_string(custom.join(format!("openlitespeed_vhost.conf.CUSTOM.{n}.pre")))
             .unwrap_or_default()
     };
-    // O que roteia é o bloco do painel no CUSTOM.5; o handler vive no arquivo
-    // do `sync-proxy`. Um bloco do painel no CUSTOM.7 é resto de instalação
-    // antiga: define o handler uma segunda vez, com caminho montado do domínio.
+    // What routes is the panel's block in CUSTOM.5; the handler lives in the
+    // `sync-proxy` file. A panel block in CUSTOM.7 is a leftover of an old
+    // install: it defines the handler a second time, with a domain-built path.
     let routing = read("5").contains(crate::webserver::ols::BEGIN_MARK);
     let legacy = read("7").contains(crate::webserver::ols::BEGIN_MARK);
     if !routing {
@@ -369,16 +369,16 @@ fn check_runtimes(r: &mut Report) {
     }
 }
 
-/// Confere o bubblewrap que o painel distribui.
+/// Checks the bubblewrap the panel ships.
 ///
-/// Sem ele nada de npm executa e nenhuma aplicação isolada sobe — e, como o
-/// isolamento é o padrão, isso é a maioria delas. Antes deste check a ausência
-/// só aparecia quando alguém tentava executar algo, com um erro que não dizia
-/// que faltava um arquivo da instalação.
+/// Without it no npm runs and no isolated application starts — and, as
+/// isolation is the default, that is most of them. Before this check its
+/// absence only showed when someone tried to run something, with an error
+/// that did not say an installation file was missing.
 ///
-/// Reporta a versão porque o binário é nosso, fixado por SHA no release: saber
-/// qual está instalado é o que distingue uma instalação completa de uma que
-/// ficou para trás.
+/// Reports the version because the binary is ours, pinned by SHA in the
+/// release: knowing which one is installed is what tells a complete install
+/// from one that fell behind.
 fn check_sandbox(r: &mut Report) {
     let bwrap = Path::new(PLUGIN_PATH).join("bin/bwrap");
     if !bwrap.is_file() {
@@ -386,29 +386,29 @@ fn check_sandbox(r: &mut Report) {
         return;
     }
 
-    // Namespaces desligados no kernel deixam o binário presente e inútil; são
-    // causas diferentes e o admin resolve cada uma de um jeito.
+    // Namespaces disabled in the kernel leave the binary present and useless;
+    // different causes, and the admin fixes each one differently.
     if !crate::limits::sandbox::available() {
         r.add(Level::Fail, "install", "sandbox_unavailable", None);
         return;
     }
 
-    let versao = std::process::Command::new(&bwrap)
+    let version = std::process::Command::new(&bwrap)
         .arg("--version")
         .output()
         .ok()
         .and_then(|o| String::from_utf8(o.stdout).ok())
         .map(|v| v.trim().replace("bubblewrap ", ""));
 
-    r.add(Level::Pass, "install", "sandbox_ok", versao.as_deref());
+    r.add(Level::Pass, "install", "sandbox_ok", version.as_deref());
 }
 
-/// Runs every check and returns the report plus a summary.
-/// O gancho que recusa porta fixa externa no `bind()`.
+/// The hook that refuses a fixed external port at `bind()`.
 ///
-/// Sem slice não há app rodando, e o próximo start o prende antes de o app
-/// nascer — não é falha. Com slice e sem o programa, os apps estão rodando sem
-/// a regra, e o netguard voltou a derrubar clientes UDP: isso é falha.
+/// Without the slice no app is running, and the next start attaches it before
+/// the app is born — not a failure. With the slice and without the program,
+/// apps are running without the rule, and netguard is back to taking down UDP
+/// clients: that is a failure.
 fn check_bindguard(r: &mut Report) {
     use crate::limits::bindguard;
     if !bindguard::slice_exists() {
@@ -420,6 +420,7 @@ fn check_bindguard(r: &mut Report) {
     }
 }
 
+/// Runs every check and returns the report plus a summary.
 pub fn run_diagnostic() -> Value {
     let mut r = Report::new();
     check_binary(&mut r);

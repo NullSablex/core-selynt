@@ -28,8 +28,8 @@ const STOP_TIMEOUT_SECS: u64 = 5;
 /// account's processes.
 pub fn sweep_account(state_dir: &Path, username: &str) -> Vec<String> {
     let mut stopped = Vec::new();
-    // Com o gancho de bind no kernel, porta UDP fixa externa não chega a
-    // existir; contar UDP aqui só derrubaria clientes UDP legítimos.
+    // With the bind hook in the kernel, a fixed external UDP port never comes
+    // to exist; counting UDP here would only take down legitimate UDP clients.
     let udp_counts = !super::bindguard::active();
 
     for name in list_app_names(state_dir) {
@@ -37,8 +37,8 @@ pub fn sweep_account(state_dir: &Path, username: &str) -> Vec<String> {
             continue;
         };
 
-        // O job npm do app tem cgroup próprio e responde à mesma regra: o que
-        // ele rodar não abre porta de fora. Para o serviço inteiro.
+        // The app's npm job has its own cgroup and answers to the same rule:
+        // nothing it runs opens an external port. Stops the whole service.
         let job = crate::app::job::job_pids(username, &name);
         if !job.is_empty()
             && has_external_listen(&job, udp_counts)
@@ -70,8 +70,8 @@ pub fn sweep_account(state_dir: &Path, username: &str) -> Vec<String> {
             "netguard: '{name}' bound an externally reachable port — stopping"
         ));
         stop_offending_app(state_dir, &name, &meta, &pids, true);
-        // A tela precisa dizer por que o app parou: sem isto ele só aparece
-        // como parado, e o motivo fica num log que ninguém lê.
+        // The page has to say why the app stopped: without this it only shows
+        // as stopped, and the reason sits in a log nobody reads.
         crate::sys::state::record_failure(
             state_dir,
             &name,

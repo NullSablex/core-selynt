@@ -95,7 +95,7 @@ fn run() -> Value {
 
     let stopped = stop_all_apps();
 
-    // Com os apps parados, o gancho de bind não protege mais nada.
+    // With the apps stopped, the bind hook no longer protects anything.
     let bindguard_detached = crate::limits::bindguard::detach().is_ok();
 
     // After the apps are down: the state directory is where their sockets and

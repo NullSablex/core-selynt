@@ -91,18 +91,18 @@ pub fn create_for_add(
         ));
     }
 
-    // O diretório de socket vem de um hash do nome: dois apps da conta não
-    // podem cair no mesmo, senão um apagaria o socket do outro. Improvável com
-    // 64 bits, mas é verificado, não presumido.
+    // The socket directory comes from a hash of the name: two apps of the
+    // account must not land on the same one, or one would delete the other's
+    // socket. Unlikely with 64 bits, but checked, not assumed.
     let id = crate::sys::state::socket_id(args.name);
-    if let Some(outro) = crate::sys::state::list_app_names(state_dir)
+    if let Some(other) = crate::sys::state::list_app_names(state_dir)
         .into_iter()
         .find(|n| n != args.name && crate::sys::state::socket_id(n) == id)
     {
         return Err((
             "socket_id_collision".into(),
             format!(
-                "app '{}' maps to the same socket directory as '{outro}'",
+                "app '{}' maps to the same socket directory as '{other}'",
                 args.name
             ),
         ));

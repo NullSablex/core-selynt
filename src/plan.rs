@@ -75,12 +75,10 @@ pub fn plan(command: Commands, ctx: &Ctx<'_>) -> Deferred {
             Box::new(move || app::commands::cmd_logs(&sd, &name, lines, stderr, d.as_ref()))
         }
 
-        // Reads package.json as the account, after the drop: a symlink out of
-        // the home resolves with the account's rights, never root's.
-        // Do lado da conta: o que instala as dependências e o que as executa
-        // têm de ser o mesmo usuário, senão os arquivos saem com dono errado.
-        // Do lado root: o job nasce como serviço do systemd, no slice da conta,
-        // e só o root cria e para serviços. Quem executa é a conta, dentro dele.
+        // Account side: whoever installs the dependencies and whoever runs them
+        // must be the same user, or files end up with the wrong owner. Root
+        // side: the job is born as a systemd service in the account's slice,
+        // and only root creates and stops services. The account runs inside it.
         Commands::RunJob {
             name,
             command,
@@ -106,8 +104,8 @@ pub fn plan(command: Commands, ctx: &Ctx<'_>) -> Deferred {
             script,
             args,
         } => {
-            // Resolvido aqui, como root: saber quem atende cada socket exige
-            // ler o `/proc` de processos de outros usuários.
+            // Resolved here, as root: knowing who serves each socket requires
+            // reading other users' processes in `/proc`.
             let sockets = limits::sockets::for_account(&state_dir, &username, uid);
             let (sd, d) = (state_dir, dbg);
             Box::new(move || {
@@ -131,6 +129,8 @@ pub fn plan(command: Commands, ctx: &Ctx<'_>) -> Deferred {
             Box::new(move || app::job::cmd_job_status(&sd, &name, d.as_ref()))
         }
 
+        // Reads package.json as the account, after the drop: a symlink out of
+        // the home resolves with the account's rights, never root's.
         Commands::Scripts { name } => {
             let (sd, d) = (state_dir, dbg);
             Box::new(move || app::commands::cmd_scripts(&sd, &name, d.as_ref()))
@@ -252,10 +252,10 @@ pub fn plan(command: Commands, ctx: &Ctx<'_>) -> Deferred {
             let (sd, d) = (state_dir, dbg);
             Box::new(move || app::commands::cmd_remove(&sd, &name, delete_dir, meta, d.as_ref()))
         }
-        // Valida antes de gravar. O prelúdio roda como root e escreve o `.app`;
-        // recusar só depois, no corpo do comando, deixaria a aplicação apontando
-        // para um arquivo que não existe — foi assim que um `cwd` recusado já
-        // chegou a ficar registrado.
+        // Validate before writing. The prelude runs as root and writes the
+        // `.app`; refusing only later, in the command body, would leave the
+        // application pointing at a file that does not exist — that is how a
+        // refused `cwd` once ended up registered.
         Commands::SetEntry { name, entry } => {
             if let Err((code, msg)) = app::commands::entry_refusal(&state_dir, &name, &entry) {
                 sys::output::user_error(&code, &msg);
@@ -387,7 +387,7 @@ pub fn plan(command: Commands, ctx: &Ctx<'_>) -> Deferred {
                 let d = dbg;
                 Box::new(move || crate::emit_prelude_result(out, d.as_ref()))
             }
-            // Como root: classificar exige ver quem atende cada socket.
+            // As root: classifying requires seeing who serves each socket.
             AdminCommands::Sockets => {
                 let out = Ok(limits::sockets::admin_list());
                 let d = dbg;
@@ -432,9 +432,10 @@ fn spawn_for(
     let Ok(meta) = crate::load_app_meta(state_dir, name) else {
         return None;
     };
-    // O gancho de bind tem de estar preso antes de o processo nascer: o scope
-    // herda a regra do slice no momento em que é criado. Se falhar, o app sobe
-    // assim mesmo e o netguard volta a contar UDP — o diagnóstico acusa.
+    // The bind hook must be attached before the process is born: the scope
+    // inherits the slice's rule at the moment it is created. If it fails, the
+    // app starts anyway and netguard goes back to counting UDP — the
+    // diagnostic flags it.
     if let Err(e) = limits::bindguard::ensure(false) {
         sys::output::debug(format!("bindguard: {e:#}"));
     }
