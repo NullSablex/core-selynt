@@ -241,16 +241,50 @@ pub fn plan(command: Commands, ctx: &Ctx<'_>) -> Deferred {
         // The account cannot delete a root-owned file, so the prelude removes
         // it and hands over the metadata the command still needs to stop the
         // app and clean up after it.
-        Commands::Remove { name, delete_dir } => {
+        Commands::Remove {
+            name,
+            delete_dir,
+            confirm_shared,
+        } => {
+            let meta = crate::load_app_meta(&state_dir, &name).ok();
+            // Deleting the directory deletes every app that lives in it. Said
+            // before anything changes; only an explicit confirmation goes on,
+            // and then those apps are removed as well — left registered they
+            // would point at files that no longer exist.
+            let shared: Vec<String> = match (&meta, delete_dir) {
+                (Some(m), true) => app::validate::overlapping_apps(&state_dir, &name, &m.cwd)
+                    .into_iter()
+                    .map(|(n, _)| n)
+                    .collect(),
+                _ => Vec::new(),
+            };
+            if !shared.is_empty() && !confirm_shared {
+                sys::output::user_error(
+                    "cwd_shared",
+                    &format!(
+                        "deleting the directory also deletes these apps: {}",
+                        shared.join(", ")
+                    ),
+                );
+            }
             let da = limits::usage::read_da_limits(&username);
             limits::usage::ensure_slice_cap(&username, da);
             limits::usage::reapply_app_limits_excluding(&state_dir, &username, &name);
-            let meta = crate::load_app_meta(&state_dir, &name).ok();
             if meta.is_some() {
                 app::appfile::remove(&state_dir, &name);
             }
+            let also: Vec<(String, crate::sys::state::AppMeta)> = shared
+                .into_iter()
+                .filter_map(|n| {
+                    let m = crate::load_app_meta(&state_dir, &n).ok()?;
+                    app::appfile::remove(&state_dir, &n);
+                    Some((n, m))
+                })
+                .collect();
             let (sd, d) = (state_dir, dbg);
-            Box::new(move || app::commands::cmd_remove(&sd, &name, delete_dir, meta, d.as_ref()))
+            Box::new(move || {
+                app::commands::cmd_remove(&sd, &name, delete_dir, meta, &also, d.as_ref())
+            })
         }
         // Valida antes de gravar. O prelúdio roda como root e escreve o `.app`;
         // recusar só depois, no corpo do comando, deixaria a aplicação apontando

@@ -24,6 +24,45 @@ pub enum CwdError {
     Outside { resolved: String, home: String },
 }
 
+/// How two app directories relate on disk.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Overlap {
+    /// The same directory.
+    Same,
+    /// One directory is inside the other.
+    Nested,
+}
+
+/// The directory as compared: resolved when it exists (a symlink or `..` must
+/// not hide that two paths are one), otherwise its normalized components.
+fn comparable(p: &str) -> PathBuf {
+    std::fs::canonicalize(p).unwrap_or_else(|_| Path::new(p).components().collect())
+}
+
+/// Whether directories `a` and `b` overlap, and how.
+pub fn overlap(a: &str, b: &str) -> Option<Overlap> {
+    let (a, b) = (comparable(a), comparable(b));
+    if a == b {
+        Some(Overlap::Same)
+    } else if a.starts_with(&b) || b.starts_with(&a) {
+        Some(Overlap::Nested)
+    } else {
+        None
+    }
+}
+
+/// The account's other apps whose directory overlaps `cwd`, with how.
+pub fn overlapping_apps(state_dir: &Path, name: &str, cwd: &str) -> Vec<(String, Overlap)> {
+    crate::sys::state::list_app_names(state_dir)
+        .into_iter()
+        .filter(|n| n != name)
+        .filter_map(|n| {
+            let m = crate::sys::state::load_app_meta(state_dir, &n).ok()?;
+            overlap(cwd, &m.cwd).map(|o| (n, o))
+        })
+        .collect()
+}
+
 /// Where an app's code lives when the caller does not say: `<home>/apps/<name>`.
 ///
 /// The home comes from `DirectAdmin`, which is what makes this pass
@@ -483,5 +522,36 @@ mod tests {
         let p = std::env::temp_dir().join(format!("selynt-home-{}", std::process::id()));
         std::fs::create_dir_all(p.join("apps")).unwrap();
         p
+    }
+}
+
+#[cfg(test)]
+mod overlap_tests {
+    use super::{Overlap, overlap};
+
+    #[test]
+    fn classifies_directories() {
+        let base = "/nonexistent-selynt-test/home/u/apps";
+        assert_eq!(
+            overlap(&format!("{base}/a"), &format!("{base}/a/")),
+            Some(Overlap::Same)
+        );
+        assert_eq!(
+            overlap(&format!("{base}/a"), &format!("{base}/a/api")),
+            Some(Overlap::Nested)
+        );
+        assert_eq!(
+            overlap(&format!("{base}/a/api"), &format!("{base}/a")),
+            Some(Overlap::Nested)
+        );
+        assert_eq!(
+            overlap(&format!("{base}/a/api"), &format!("{base}/a/web")),
+            None
+        );
+        // A shared prefix of the name is not nesting.
+        assert_eq!(
+            overlap(&format!("{base}/app"), &format!("{base}/app2")),
+            None
+        );
     }
 }
