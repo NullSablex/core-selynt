@@ -15,7 +15,7 @@ pub fn parse_node_semver(ver: &str) -> Option<(u32, u32, u32)> {
     Some((major, minor, patch))
 }
 
-/// Se a entrada é TypeScript, que o Node executa removendo os tipos.
+/// Whether the entry is TypeScript, which Node runs by stripping the types.
 pub fn is_typescript_entry(entry: &str) -> bool {
     Path::new(entry)
         .extension()
@@ -23,11 +23,11 @@ pub fn is_typescript_entry(entry: &str) -> bool {
         .is_some_and(|e| matches!(e, "ts" | "mts" | "cts"))
 }
 
-/// Se o Node desta versão executa TypeScript sem flag nenhuma.
+/// Whether this Node version runs TypeScript without any flag.
 ///
-/// A remoção de tipos ficou ligada por padrão no 22.18.0 e no 23.6.0; antes
-/// disso o Node recusa o `.ts` com um erro que não diz o motivo. `None` quando
-/// a versão não é legível — sem saber, não há o que afirmar.
+/// Type stripping became on by default in 22.18.0 and 23.6.0; before that Node
+/// refuses `.ts` with an error that does not say why. `None` when the version
+/// is unreadable — without knowing, there is nothing to assert.
 pub fn strips_types_by_default(ver: &str) -> Option<bool> {
     let (major, minor, _) = parse_node_semver(ver)?;
     Some(match major {
@@ -38,11 +38,11 @@ pub fn strips_types_by_default(ver: &str) -> Option<bool> {
     })
 }
 
-/// A versão gravada para um runtime em `etc/node_versions` (`<caminho> <versão>`).
+/// The version recorded for a runtime in `etc/node_versions` (`<path> <version>`).
 ///
-/// O admin detectou e escolheu esses runtimes; a versão vem dali, sem
-/// executar o binário — executar runtime como root é o que a detecção existe
-/// para fazer com cuidado (ver `runtime::detect`).
+/// The admin detected and chose these runtimes; the version comes from there,
+/// without running the binary — running a runtime as root is what detection
+/// exists to do carefully (see `runtime::detect`).
 pub fn recorded_version(node_path: &str) -> Option<String> {
     let content = std::fs::read_to_string(format!(
         "{}/etc/node_versions",
@@ -59,10 +59,10 @@ fn recorded_version_in(content: &str, node_path: &str) -> Option<String> {
     })
 }
 
-/// Recusa uma aplicação TypeScript num Node que não a executa.
+/// Refuses a TypeScript application on a Node that cannot run it.
 ///
-/// `Some((versão, motivo))` quando a combinação não sobe. Versão desconhecida
-/// não bloqueia: recusar sem saber seria adivinhar.
+/// `Some((version, reason))` when the combination does not start. An unknown
+/// version does not block: refusing without knowing would be guessing.
 pub fn typescript_refusal(entry: &str, node_path: &str) -> Option<String> {
     if !is_typescript_entry(entry) {
         return None;
@@ -219,10 +219,10 @@ mod glob_tests {
 mod typescript_tests {
     use super::{is_typescript_entry, recorded_version_in, strips_types_by_default};
 
-    /// Os limites reais: 22.18.0 e 23.6.0 ligaram a remoção de tipos.
+    /// The real limits: 22.18.0 and 23.6.0 turned type stripping on.
     #[test]
     fn type_stripping_follows_the_release_that_enabled_it() {
-        for (v, esperado) in [
+        for (v, expected) in [
             ("v20.20.2", Some(false)),
             ("v22.17.1", Some(false)),
             ("v22.18.0", Some(true)),
@@ -233,7 +233,7 @@ mod typescript_tests {
             ("v25.9.0", Some(true)),
             ("lixo", None),
         ] {
-            assert_eq!(strips_types_by_default(v), esperado, "{v}");
+            assert_eq!(strips_types_by_default(v), expected, "{v}");
         }
     }
 

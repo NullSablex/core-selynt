@@ -107,8 +107,8 @@ pub(super) fn read_tail(path: &Path, n: usize) -> Vec<String> {
 /// Truncates a log file to the last `LOG_ROTATE_KEEP_LINES` lines when it
 /// grows past `LOG_ROTATE_MAX_BYTES`.
 pub(super) fn rotate_log_if_needed(path: &Path) {
-    // Só arquivo comum: um link no lugar do log levaria o lado root a ler e
-    // copiar o conteúdo do alvo para dentro do log da conta.
+    // Regular files only: a link in place of the log would make the root side
+    // read the target and copy its contents into the account's log.
     let size = std::fs::symlink_metadata(path)
         .ok()
         .filter(|m| m.file_type().is_file())

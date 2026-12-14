@@ -95,7 +95,7 @@ KillMode=process
 
 const PROXYSYNC_TIMER: &str = "\
 [Unit]
-Description=Selynt Panel — verificação de rotas pendentes
+Description=Selynt Panel — verificação de rotas pending
 
 [Timer]
 # The sync only does work when there is something to sync, so a short interval

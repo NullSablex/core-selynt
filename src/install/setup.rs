@@ -208,8 +208,8 @@ pub fn run() -> Result<Value, (String, String)> {
     // right permissions before systemd is told to run it.
     let units = super::units::install();
 
-    // Prende de novo o gancho de bind: uma atualização do binário traz o
-    // programa novo, e é aqui que ele substitui o anterior.
+    // Re-attaches the bind hook: a binary update brings the new program, and
+    // this is where it replaces the previous one.
     let bindguard = crate::limits::bindguard::ensure(true).map_or_else(
         |e| json!({ "ok": false, "message": format!("{e:#}") }),
         |()| json!({ "ok": true }),

@@ -397,19 +397,21 @@ pub fn ensure_slice_cap(username: &str, da: DaLimits) {
         .status();
 }
 
-/// Peso de CPU de cada conta — o padrão do systemd, aplicado explicitamente.
+/// Each account's CPU weight — systemd's default, set explicitly.
 ///
-/// O valor é o de sempre; o que importa é estar definido: é isso que liga o
-/// controle de CPU no `selynt.slice`. Sem ele não havia controle nenhum, e um
-/// app podia ocupar o processador inteiro do servidor — o uso típico de um app
-/// invadido é minerar. Com ele, sob disputa, cada conta fica com uma fatia
-/// justa, e o conjunto dos apps não tira a CPU do servidor web e do painel.
+/// The value is the usual one; what matters is that it is set: that is what
+/// turns CPU control on in `selynt.slice`. Without it there was no control at
+/// all, and an app could take the server's whole processor — the typical use
+/// of a compromised app is mining. With it, under contention, each account
+/// gets a fair share, and the apps together do not starve the web server and
+/// the panel.
 const ACCOUNT_CPU_WEIGHT: u32 = 100;
 
-/// Propriedades do slice da conta: memória e CPU.
+/// Properties of the account's slice: memory and CPU.
 ///
-/// `CPUQuota` vem do `DirectAdmin` quando a conta tem cota; sem cota, o vazio
-/// remove um teto anterior em vez de deixá-lo esquecido no slice.
+/// `CPUQuota` comes from `DirectAdmin` when the account has a quota; without
+/// one, the empty value removes an earlier ceiling instead of leaving it
+/// forgotten on the slice.
 fn slice_properties(da: DaLimits) -> Vec<String> {
     vec![
         da.memory_max.map_or_else(
@@ -484,8 +486,8 @@ mod da_limit_tests {
 mod slice_property_tests {
     use super::{DaLimits, slice_properties};
 
-    /// Sem cota no `DirectAdmin`, o peso de CPU ainda vai: é ele que liga o
-    /// controle. E o teto anterior é limpo, não herdado.
+    /// Without a quota in `DirectAdmin`, the CPU weight still goes: it is what
+    /// turns control on. And the earlier ceiling is cleared, not inherited.
     #[test]
     fn without_quota_the_weight_is_still_set() {
         let p = slice_properties(DaLimits::default());

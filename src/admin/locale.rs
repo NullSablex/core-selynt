@@ -77,8 +77,8 @@ fn write_locale(path: &Path, locale: &str) -> Result<String, (String, String)> {
         }
     } else {
         let code = validate_locale(locale).ok_or_else(invalid_locale_err)?;
-        // Grava pelo caminho que não segue symlink: no locale da conta isto
-        // roda como root, no diretório de estado dela.
+        // Writes through the path that does not follow symlinks: for the
+        // account's locale this runs as root, in its state directory.
         crate::sys::fs::atomic_write(path, format!("{code}\n").as_bytes()).map_err(|e| {
             (
                 "write_failed".into(),

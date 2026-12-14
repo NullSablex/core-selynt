@@ -333,8 +333,8 @@ pub fn run() -> Result<Outcome, (String, String)> {
 
         upsert_block(&five, TEMPLATE_CUSTOM_5)
             .map_err(|e| ("template_write_failed".to_string(), format!("{e:#}")))?;
-        // Instalações anteriores definiam o handler também aqui. Sai o bloco do
-        // painel; o que for de terceiros no mesmo arquivo fica.
+        // Earlier installs defined the handler here too. The panel's block
+        // goes; whatever third parties put in the same file stays.
         let _ = strip_block(&seven);
         true
     } else {
@@ -379,7 +379,7 @@ mod tests {
         handlers_path, retire_legacy_include, strip_legacy_include, upsert_block,
     };
 
-    /// Uma árvore de configuração do OLS, com ou sem o `conf.d/` incluído.
+    /// An OLS configuration tree, with or without `conf.d/` included.
     fn layout(tag: &str, main: &str, drop_in_dir: bool) -> std::path::PathBuf {
         let d = tmp(tag);
         let _ = std::fs::remove_dir_all(&d);
@@ -394,8 +394,8 @@ mod tests {
     const DA_MAIN: &str = "include /etc/openlitespeed/httpd-defaults.conf\n\
                            include /etc/openlitespeed/conf.d/*.conf\n";
 
-    /// Com o `conf.d/` lido pelo próprio `DirectAdmin`, os handlers vão para lá —
-    /// e não dependem de linha nenhuma num arquivo que o DA reescreve.
+    /// With `conf.d/` read by `DirectAdmin` itself, the handlers go there — and
+    /// do not depend on any line in a file DA rewrites.
     #[test]
     fn handlers_go_to_the_drop_in_directory_when_it_is_read() {
         let d = layout("dropin", DA_MAIN, true);
@@ -404,7 +404,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// O diretório existir não basta: sem o include dele, o servidor não o lê.
+    /// The directory existing is not enough: without its include, the server does not read it.
     #[test]
     fn a_drop_in_directory_nobody_includes_does_not_count() {
         let d = layout("dropin-unread", "include /x/httpd-defaults.conf\n", true);
@@ -413,8 +413,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// Migrando do layout antigo: sai o bloco do painel e o arquivo velho, e o
-    /// resto do `httpd_config.conf` fica intacto.
+    /// Migrating from the old layout: the panel's block and the old file go,
+    /// and the rest of `httpd_config.conf` stays intact.
     #[test]
     fn the_legacy_include_is_retired_once_the_drop_in_is_used() {
         let main = format!(
@@ -424,19 +424,19 @@ mod tests {
         std::fs::write(d.join(HANDLERS_FILE), "velho").unwrap();
 
         assert!(retire_legacy_include(&d).unwrap());
-        let depois = std::fs::read_to_string(d.join("httpd_config.conf")).unwrap();
-        assert!(!depois.contains(HANDLERS_FILE));
-        assert!(!depois.contains(INCLUDE_BEGIN));
-        assert!(depois.contains("conf.d/*.conf"));
+        let after = std::fs::read_to_string(d.join("httpd_config.conf")).unwrap();
+        assert!(!after.contains(HANDLERS_FILE));
+        assert!(!after.contains(INCLUDE_BEGIN));
+        assert!(after.contains("conf.d/*.conf"));
         assert!(!d.join(HANDLERS_FILE).exists());
 
-        // Já limpo: nada muda, e o servidor não precisa recarregar.
+        // Already clean: nothing changes, and the server needs no reload.
         assert!(!retire_legacy_include(&d).unwrap());
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// Sem `conf.d/`, a limpeza não pode apagar o include de que o servidor
-    /// ainda depende.
+    /// Without `conf.d/`, cleanup must not delete the include the server
+    /// still depends on.
     #[test]
     fn the_legacy_include_stays_where_there_is_no_drop_in() {
         let main = format!("{INCLUDE_BEGIN}\ninclude /x/{HANDLERS_FILE}\n{INCLUDE_END}\n");

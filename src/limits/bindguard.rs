@@ -1,30 +1,32 @@
-//! Recusa, no kernel, que uma aplicação abra porta fixa acessível de fora.
+//! Refuses, in the kernel, an application opening a fixed port reachable from
+//! outside.
 //!
-//! O netguard olha depois: varre os sockets a cada 15s e derruba quem estiver
-//! exposto. Pelo `/proc` não dá para separar um serviço UDP (o app escolheu o
-//! endereço com `bind()`) de um cliente UDP (o kernel deu uma porta efêmera no
-//! primeiro envio) — os dois aparecem como `0.0.0.0:porta`, sem conexão. Tratar
-//! todo UDP como serviço derrubava clientes legítimos; tratar porta efêmera
-//! como cliente seria adivinhar.
+//! Netguard looks afterwards: it sweeps the sockets every 15s and takes down
+//! whatever is exposed. Through `/proc` there is no telling a UDP service (the
+//! app chose the address with `bind()`) from a UDP client (the kernel gave an
+//! ephemeral port on the first send) — both show up as `0.0.0.0:port`,
+//! unconnected. Treating all UDP as a service took down legitimate clients;
+//! treating ephemeral ports as clients would be guessing.
 //!
-//! A diferença real está no momento em que o endereço é escolhido, e o kernel
-//! tem um gancho exatamente ali: um programa BPF de cgroup (`bind4`/`bind6`)
-//! que roda em toda chamada `bind()` explícita. Preso ao `selynt.slice`, vale
-//! para todo processo de toda aplicação, inclusive as que já estão no ar.
+//! The real difference lies in the moment the address is chosen, and the
+//! kernel has a hook exactly there: a cgroup BPF program (`bind4`/`bind6`)
+//! that runs on every explicit `bind()` call. Attached to `selynt.slice`, it
+//! applies to every process of every application, including those already up.
 //!
-//! A regra:
-//! - endereço de loopback, qualquer porta: passa — o app pode falar consigo;
-//! - porta 0, qualquer endereço: passa — é o kernel quem escolhe a porta. O
-//!   resolvedor da musl e o `dgram` do Node fazem `bind(:: / 0.0.0.0, 0)`
-//!   explícito antes de enviar, e recusar isso quebraria DNS e UDP de cliente;
-//! - endereço não-loopback com porta fixa: `EPERM`. É o que define um serviço.
+//! The rule:
+//! - loopback address, any port: allowed — the app may talk to itself;
+//! - port 0, any address: allowed — the kernel picks the port. musl's resolver
+//!   and Node's `dgram` do an explicit `bind(:: / 0.0.0.0, 0)` before sending,
+//!   and refusing that would break DNS and client UDP;
+//! - non-loopback address with a fixed port: `EPERM`. That is what defines a
+//!   service.
 //!
-//! O que fica possível, e é da natureza do UDP: um socket que envia recebe de
-//! volta na porta que ganhou, de qualquer origem. Isso vale para todo cliente
-//! de rede, DNS incluído, e não há como fechar sem quebrá-lo.
+//! What remains possible, and is the nature of UDP: a socket that sends gets
+//! replies on the port it was given, from any source. That holds for every
+//! network client, DNS included, and cannot be closed without breaking it.
 //!
-//! O que este gancho não vê é `listen()` TCP sem `bind()` (o kernel escolhe a
-//! porta) — esse caso continua com o netguard, cuja regra TCP já é precisa.
+//! What this hook does not see is a TCP `listen()` without `bind()` (the kernel
+//! picks the port) — that case stays with netguard, whose TCP rule is precise.
 
 use std::ffi::CString;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -33,16 +35,16 @@ use std::path::Path;
 #[cfg(not(target_endian = "little"))]
 compile_error!("os programas leem endereços como u32 little-endian");
 
-/// O cgroup que contém todas as aplicações: `selynt.slice/selynt-<conta>.slice/
-/// selynt-<conta>-<app>.scope`.
+/// The cgroup holding every application: `selynt.slice/selynt-<account>.slice/
+/// selynt-<account>-<app>.scope`.
 pub const SLICE_UNIT: &str = "selynt.slice";
 const SLICE_CGROUP: &str = "/sys/fs/cgroup/selynt.slice";
 
-/// Nomes dos programas no kernel, pelos quais a consulta os reconhece.
+/// Program names in the kernel, by which the query recognizes them.
 const NAME_V4: &str = "selynt_bind4";
 const NAME_V6: &str = "selynt_bind6";
 
-// Constantes da uapi do kernel (`include/uapi/linux/bpf.h`).
+// Kernel uapi constants (`include/uapi/linux/bpf.h`).
 const BPF_PROG_LOAD: libc::c_long = 5;
 const BPF_PROG_ATTACH: libc::c_long = 8;
 const BPF_PROG_DETACH: libc::c_long = 9;
@@ -53,12 +55,12 @@ const BPF_PROG_TYPE_CGROUP_SOCK_ADDR: u32 = 18;
 const BPF_CGROUP_INET4_BIND: u32 = 8;
 const BPF_CGROUP_INET6_BIND: u32 = 9;
 
-/// Deslocamentos em `struct bpf_sock_addr`, o contexto do gancho.
+/// Offsets in `struct bpf_sock_addr`, the hook's context.
 const CTX_USER_IP4: i16 = 4;
 const CTX_USER_IP6: i16 = 8;
 const CTX_USER_PORT: i16 = 24;
 
-/// Uma instrução BPF, codificada como o kernel a lê.
+/// One BPF instruction, encoded as the kernel reads it.
 #[derive(Clone, Copy)]
 struct Insn {
     code: u8,
@@ -77,9 +79,9 @@ impl Insn {
     }
 }
 
-// Opcodes usados. JMP32 compara só os 32 bits baixos: com JMP de 64 bits, um
-// imediato como 0xffff0000 seria estendido com sinal e nunca casaria com o
-// valor de 32 bits lido do contexto.
+// Opcodes in use. JMP32 compares only the low 32 bits: with a 64-bit JMP, an
+// immediate such as 0xffff0000 would be sign-extended and never match the
+// 32-bit value read from the context.
 const LDX_W: u8 = 0x61; // r_dst = *(u32 *)(r_src + off)
 const JEQ32_K: u8 = 0x16; // if w_dst == imm goto +off
 const JNE32_K: u8 = 0x56; // if w_dst != imm goto +off
@@ -88,7 +90,7 @@ const MOV64_K: u8 = 0xb7; // r_dst = imm
 const JA: u8 = 0x05; // goto +off
 const EXIT: u8 = 0x95;
 
-/// `r2 = *(u32 *)(ctx + off)`, com o contexto em r1.
+/// `r2 = *(u32 *)(ctx + off)`, with the context in r1.
 const fn load(off: i16) -> Insn {
     Insn {
         code: LDX_W,
@@ -144,15 +146,15 @@ const EXIT_INSN: Insn = Insn {
     imm: 0,
 };
 
-/// Primeiro octeto 127, lido de um u32 little-endian em ordem de rede.
+/// First octet 127, read from a little-endian u32 in network order.
 const LOOPBACK_OCTET: i32 = 127;
-/// `::1` na última palavra: bytes `00 00 00 01`.
+/// `::1` in the last word: bytes `00 00 00 01`.
 const IP6_LAST_WORD_ONE: i32 = 0x0100_0000;
 /// `::ffff:` na terceira palavra: bytes `00 00 ff ff`.
 #[allow(clippy::cast_possible_wrap)]
 const IP6_V4_MAPPED: i32 = 0xffff_0000_u32 as i32;
 
-/// `bind()` IPv4: 1 deixa passar, 0 recusa com `EPERM`.
+/// IPv4 `bind()`: 1 lets it through, 0 refuses with `EPERM`.
 const PROG_V4: [Insn; 9] = [
     load(CTX_USER_PORT),    // 0
     jeq(0, 5),              // 1: porta 0 → 7
@@ -165,7 +167,7 @@ const PROG_V4: [Insn; 9] = [
     EXIT_INSN,              // 8
 ];
 
-/// `bind()` IPv6: loopback é `::1` ou `::ffff:127.x.x.x`.
+/// IPv6 `bind()`: loopback is `::1` or `::ffff:127.x.x.x`.
 const PROG_V6: [Insn; 19] = [
     load(CTX_USER_PORT),       // 0
     jeq(0, 15),                // 1: porta 0 → 17
@@ -180,7 +182,7 @@ const PROG_V6: [Insn; 19] = [
     jeq(IP6_LAST_WORD_ONE, 6), // 10: ::1 → 17
     goto(3),                   // 11: → 15
     load(CTX_USER_IP6 + 12),   // 12
-    and(0xff),                 // 13: primeiro octeto do IPv4 mapeado
+    and(0xff),                 // 13: first octet of the mapped IPv4
     jeq(LOOPBACK_OCTET, 2),    // 14: → 17
     ret(0),                    // 15
     EXIT_INSN,                 // 16
@@ -188,11 +190,11 @@ const PROG_V6: [Insn; 19] = [
     EXIT_INSN,                 // 18
 ];
 
-/// Um `union bpf_attr`, montado campo a campo. 128 bytes cobrem todo comando
-/// usado aqui; o resto fica zerado, que é o que o kernel exige.
+/// A `union bpf_attr`, built field by field. 128 bytes cover every command
+/// used here; the rest stays zeroed, which is what the kernel requires.
 struct Attr([u8; ATTR_SIZE]);
 
-/// Tamanho informado ao kernel; o array tem exatamente isso.
+/// Size given to the kernel; the array is exactly that.
 const ATTR_SIZE_C: libc::c_uint = 128;
 const ATTR_SIZE: usize = ATTR_SIZE_C as usize;
 
@@ -219,9 +221,9 @@ impl Attr {
 }
 
 fn bpf(cmd: libc::c_long, attr: &mut Attr) -> std::io::Result<libc::c_long> {
-    // SAFETY: `attr` é um buffer válido do tamanho informado, e o kernel só lê
-    // e escreve dentro dele (e nos ponteiros que os campos apontam, todos para
-    // memória viva durante a chamada).
+    // SAFETY: `attr` is a valid buffer of the given size, and the kernel only
+    // reads and writes within it (and the pointers its fields hold, all to
+    // memory alive during the call).
     let r = unsafe { libc::syscall(libc::SYS_bpf, cmd, attr.0.as_mut_ptr(), ATTR_SIZE_C) };
     if r < 0 {
         Err(std::io::Error::last_os_error())
@@ -232,11 +234,11 @@ fn bpf(cmd: libc::c_long, attr: &mut Attr) -> std::io::Result<libc::c_long> {
 
 fn fd_from(r: libc::c_long) -> std::io::Result<OwnedFd> {
     let raw = i32::try_from(r).map_err(|_| std::io::Error::other("fd fora de faixa"))?;
-    // SAFETY: o kernel acabou de devolver este descritor, e ninguém mais o tem.
+    // SAFETY: the kernel just returned this descriptor, and nobody else has it.
     Ok(unsafe { OwnedFd::from_raw_fd(raw) })
 }
 
-/// Carrega um programa e devolve o descritor dele.
+/// Loads a program and returns its descriptor.
 fn load_prog(insns: &[Insn], attach_type: u32, name: &str) -> std::io::Result<OwnedFd> {
     let code: Vec<u8> = insns.iter().flat_map(|i| i.bytes()).collect();
     let license = CString::new("GPL").map_err(std::io::Error::other)?;
@@ -260,7 +262,7 @@ fn load_prog(insns: &[Insn], attach_type: u32, name: &str) -> std::io::Result<Ow
     bpf(BPF_PROG_LOAD, &mut attr)
         .and_then(fd_from)
         .map_err(|e| {
-            // O verificador explica a recusa no log; sem ele o erro é só EINVAL.
+            // The verifier explains the refusal in the log; without it the error is just EINVAL.
             let msg = String::from_utf8_lossy(&log);
             let msg = msg.trim_end_matches('\0').trim();
             if msg.is_empty() {
@@ -275,16 +277,16 @@ fn open_cgroup(path: &Path) -> std::io::Result<OwnedFd> {
     std::fs::File::open(path).map(OwnedFd::from)
 }
 
-/// Prende os dois programas ao `selynt.slice`, substituindo os que houver.
+/// Attaches both programs to `selynt.slice`, replacing any already there.
 ///
-/// Modo exclusivo, de propósito: prender de novo troca o programa em vez de
-/// empilhar outro, e sem a flag de override nenhum cgroup filho consegue
-/// trocá-lo pelo seu.
+/// Exclusive mode, on purpose: attaching again swaps the program instead of
+/// stacking another, and without the override flag no child cgroup can swap
+/// it for its own.
 pub fn attach() -> std::io::Result<()> {
     attach_to(Path::new(SLICE_CGROUP))
 }
 
-/// Prende os programas a um cgroup qualquer — o do painel, ou um de teste.
+/// Attaches the programs to any cgroup — the panel's, or a test one.
 pub fn attach_to(cgroup: &Path) -> std::io::Result<()> {
     let cg = open_cgroup(cgroup)?;
     for (prog, ty, name) in [
@@ -303,12 +305,12 @@ pub fn attach_to(cgroup: &Path) -> std::io::Result<()> {
         )
         .u32(8, ty);
         bpf(BPF_PROG_ATTACH, &mut attr)?;
-        // A anexação mantém o programa vivo; o descritor pode fechar.
+        // The attachment keeps the program alive; the descriptor can close.
     }
     Ok(())
 }
 
-/// Solta os dois programas — só na remoção do plugin.
+/// Detaches both programs — only when the plugin is removed.
 pub fn detach() -> std::io::Result<()> {
     let Ok(cg) = open_cgroup(Path::new(SLICE_CGROUP)) else {
         return Ok(());
@@ -321,7 +323,7 @@ pub fn detach() -> std::io::Result<()> {
         )
         .u32(8, ty);
         match bpf(BPF_PROG_DETACH, &mut attr) {
-            // Nada preso: já é o estado pedido.
+            // Nothing attached: already the requested state.
             Err(e) if e.raw_os_error() == Some(libc::ENOENT) => {}
             other => {
                 other?;
@@ -331,7 +333,7 @@ pub fn detach() -> std::io::Result<()> {
     Ok(())
 }
 
-/// Nomes dos programas presos ao slice num gancho.
+/// Names of the programs attached to the slice on a hook.
 fn attached_names(cg: &OwnedFd, ty: u32) -> Vec<String> {
     let mut ids = [0u32; 8];
     let mut attr = Attr::new();
@@ -364,12 +366,12 @@ fn attached_names(cg: &OwnedFd, ty: u32) -> Vec<String> {
         .collect()
 }
 
-/// Se os dois programas do painel estão presos ao `selynt.slice`.
+/// Whether both panel programs are attached to `selynt.slice`.
 pub fn active() -> bool {
     active_on(Path::new(SLICE_CGROUP))
 }
 
-/// Se os dois programas do painel estão presos a um cgroup.
+/// Whether both panel programs are attached to a cgroup.
 pub fn active_on(cgroup: &Path) -> bool {
     let Ok(cg) = open_cgroup(cgroup) else {
         return false;
@@ -382,19 +384,19 @@ pub fn active_on(cgroup: &Path) -> bool {
             .any(|n| n == NAME_V6)
 }
 
-/// Se o slice das aplicações existe — sem ele não há app a proteger.
+/// Whether the applications slice exists — without it there is no app to protect.
 pub fn slice_exists() -> bool {
     Path::new(SLICE_CGROUP).is_dir()
 }
 
-/// Garante a proteção antes de um processo de aplicação nascer.
+/// Ensures the protection before an application process is born.
 ///
-/// O slice é implícito: o systemd o cria quando o primeiro app sobe e pode
-/// descartá-lo quando o último para, levando o programa junto. Por isso isto
-/// roda antes de cada spawn — cria o slice, prende o programa, e só então o
-/// scope do app nasce, já com a regra herdada. Com `refresh`, prende de novo
-/// mesmo que esteja ativo: é o que atualiza o programa depois de uma troca de
-/// binário (`setup`, `boot-recover`).
+/// The slice is implicit: systemd creates it when the first app comes up and
+/// may discard it when the last one stops, taking the program with it. That is
+/// why this runs before every spawn — creates the slice, attaches the program,
+/// and only then is the app's scope born, with the rule already inherited.
+/// With `refresh`, attaches again even when active: that is what updates the
+/// program after a binary swap (`setup`, `boot-recover`).
 pub fn ensure(refresh: bool) -> std::io::Result<()> {
     if !slice_exists() {
         let ok = std::process::Command::new("systemctl")
@@ -416,8 +418,8 @@ pub fn ensure(refresh: bool) -> std::io::Result<()> {
 }
 
 #[cfg(test)]
-// O interpretador reproduz a aritmética do BPF, que é de inteiros de largura
-// fixa com sinal e truncamento por definição — os casts são a semântica.
+// The interpreter reproduces BPF arithmetic, which is fixed-width signed
+// integers with truncation by definition — the casts are the semantics.
 #[allow(
     clippy::cast_sign_loss,
     clippy::cast_possible_wrap,
@@ -426,10 +428,10 @@ pub fn ensure(refresh: bool) -> std::io::Result<()> {
 mod tests {
     use super::{Insn, PROG_V4, PROG_V6};
 
-    /// Executa os bytes de um programa sobre um contexto `bpf_sock_addr`.
+    /// Runs a program's bytes over a `bpf_sock_addr` context.
     ///
-    /// Só o subconjunto usado aqui. Existe para que os testes verifiquem os
-    /// programas que vão para o kernel, e não uma reescrita da regra em Rust.
+    /// Only the subset used here. It exists so the tests check the programs
+    /// that go to the kernel, not a rewrite of the rule in Rust.
     fn run(prog: &[Insn], ctx: &[u8; 72]) -> u64 {
         let mut r = [0u64; 11];
         let mut pc = 0usize;
@@ -489,13 +491,13 @@ mod tests {
             ([127, 0, 0, 1], 3000, 1),   // loopback, porta fixa
             ([127, 9, 9, 9], 80, 1),     // todo o 127/8
             ([0, 0, 0, 0], 0, 1),        // o kernel escolhe a porta
-            ([203, 0, 113, 7], 0, 1),    // idem, endereço específico
-            ([0, 0, 0, 0], 3000, 0),     // serviço em todas as interfaces
-            ([203, 0, 113, 7], 8080, 0), // serviço num IP público
-            ([10, 0, 0, 1], 53, 0),      // rede privada também é de fora
+            ([203, 0, 113, 7], 0, 1),    // same, specific address
+            ([0, 0, 0, 0], 3000, 0),     // service on every interface
+            ([203, 0, 113, 7], 8080, 0), // service on a public IP
+            ([10, 0, 0, 1], 53, 0),      // a private network is outside too
         ];
-        for (ip, port, esperado) in casos {
-            assert_eq!(run(&PROG_V4, &ctx4(ip, port)), esperado, "{ip:?}:{port}");
+        for (ip, port, expected) in casos {
+            assert_eq!(run(&PROG_V4, &ctx4(ip, port)), expected, "{ip:?}:{port}");
         }
     }
 
@@ -505,34 +507,34 @@ mod tests {
             ("::1", 3000, 1),
             ("::ffff:127.0.0.1", 3000, 1),
             ("::ffff:127.5.5.5", 22, 1),
-            ("::", 0, 1), // musl antes de consultar o DNS
+            ("::", 0, 1), // musl before querying DNS
             ("2001:db8::1", 0, 1),
             ("::", 3000, 0),
             ("::ffff:0.0.0.0", 3000, 0),
             ("::ffff:203.0.113.7", 443, 0),
             ("2001:db8::1", 8080, 0),
-            ("::2", 80, 0), // perto de ::1 não é ::1
+            ("::2", 80, 0), // close to ::1 is not ::1
             ("1::1", 80, 0),
             ("fe80::1", 80, 0),
         ];
-        for (ip, port, esperado) in casos {
+        for (ip, port, expected) in casos {
             assert_eq!(
                 run(&PROG_V6, &ctx6(v6(ip), port)),
-                esperado,
+                expected,
                 "[{ip}]:{port}"
             );
         }
     }
 
-    /// Todo salto cai dentro do programa e todo caminho termina em `exit` — o
-    /// verificador do kernel recusaria o contrário, mas só no servidor.
+    /// Every jump lands inside the program and every path ends in `exit` — the
+    /// kernel verifier would refuse otherwise, but only on the server.
     #[test]
     fn every_jump_lands_inside_the_program() {
         for prog in [&PROG_V4[..], &PROG_V6[..]] {
             for (pc, i) in prog.iter().enumerate() {
                 if matches!(i.code, 0x16 | 0x56 | 0x05) {
-                    let alvo = pc as isize + 1 + isize::from(i.off);
-                    assert!((0..prog.len() as isize).contains(&alvo), "salto em {pc}");
+                    let target = pc as isize + 1 + isize::from(i.off);
+                    assert!((0..prog.len() as isize).contains(&target), "salto em {pc}");
                 }
             }
             assert_eq!(prog.last().unwrap().code, 0x95);

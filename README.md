@@ -4,8 +4,10 @@
 
 <h1 align="center">Core Selynt</h1>
 
+<p align="center"><strong>English</strong> · <a href="README.pt-BR.md">Português</a></p>
+
 <p align="center">
-  Binário setuid root do <strong>Selynt Panel</strong> — gerenciador de processos para aplicações web em servidores DirectAdmin.
+  The setuid root binary of <strong>Selynt Panel</strong> — a process manager for web applications on DirectAdmin servers.
 </p>
 
 <p align="center">
@@ -19,184 +21,186 @@
 </p>
 
 > [!WARNING]
-> Este projeto está em desenvolvimento ativo. Algumas funcionalidades podem apresentar instabilidades ou mudanças de comportamento entre versões. Não é recomendado para ambientes de produção sem validação prévia.
+> This project is under active development. Some features may be unstable or change behaviour between versions. It is not recommended for production environments without prior validation.
 
 ---
 
-## Visão geral
+## Overview
 
-`core-selynt` é invocado pelo plugin do Selynt Panel. Cada execução:
+`core-selynt` is invoked by the Selynt Panel plugin. Each run:
 
-1. Exige `euid=0` (setuid obrigatório)
-2. Decide sobre quem pode agir a partir do **uid real** de quem chamou, preservado pelo setuid. Root e o usuário web do painel podem nomear qualquer conta em `USERNAME`; as demais contas agem apenas como si mesmas, e um `USERNAME` diferente do próprio é recusado
-3. Cria/valida o diretório de estado em `/var/lib/selynt_panel/{user}/`
-4. Faz **drop de privilégio** (`setuid`/`setgid`/`initgroups` + `PR_SET_NO_NEW_PRIVS`) antes de executar qualquer lógica
-5. Retorna JSON em stdout e sai com código `0` (sucesso), `1` (erro de usuário) ou `2` (erro de sistema)
+1. Requires `euid=0` (setuid is mandatory)
+2. Decides who may act from the caller's **real uid**, preserved by setuid. Root and the panel's web user may name any account in `USERNAME`; other accounts act only as themselves, and a `USERNAME` other than their own is refused
+3. Creates/validates the state directory at `/var/lib/selynt_panel/{user}/`
+4. **Drops privileges** (`setuid`/`setgid`/`initgroups` + `PR_SET_NO_NEW_PRIVS`) before running any logic
+5. Returns JSON on stdout and exits with `0` (success), `1` (user error) or `2` (system error)
 
 > [!IMPORTANT]
-> O binário é setuid root e executável por qualquer conta local do servidor.
-> Nada vindo do chamador é tratado como autorização: `USERNAME`,
-> `SELYNT_STATE_DIR`, `NVM_DIR`, `HOME` e caminhos de aplicação são validados
-> contra o uid real antes do uso.
+> The binary is setuid root and executable by any local account on the server.
+> Nothing coming from the caller is treated as authorization: `USERNAME`,
+> `SELYNT_STATE_DIR`, `NVM_DIR`, `HOME` and application paths are validated
+> against the real uid before use.
 
 ---
 
 ## Build
 
 > [!IMPORTANT]
-> O binário **deve** ser compilado com o target `x86_64-unknown-linux-musl` para gerar um executável estático, sem dependência de glibc do host. Compilar sem esse target produz um binário incompatível com servidores DirectAdmin que utilizem versões diferentes de glibc.
+> The binary **must** be built for the `x86_64-unknown-linux-musl` target to produce a static executable, with no dependency on the host's glibc. Building without that target produces a binary incompatible with DirectAdmin servers running different glibc versions.
 
 ```bash
 rustup target add x86_64-unknown-linux-musl
 cargo build --release --target x86_64-unknown-linux-musl
 ```
 
-O binário gerado estará em `target/x86_64-unknown-linux-musl/release/core-selynt`.
+The resulting binary is at `target/x86_64-unknown-linux-musl/release/core-selynt`.
 
-O perfil `release` já está configurado no `Cargo.toml` com `strip`, `lto`, `opt-level = "z"`, `codegen-units = 1` e `panic = "abort"`.
+The `release` profile in `Cargo.toml` already sets `strip`, `lto`, `opt-level = "z"`, `codegen-units = 1` and `panic = "abort"`.
 
 ---
 
-## Instalação
+## Installation
 
-O binário deve ser instalado no diretório do plugin com o bit setuid:
+The binary must be installed in the plugin directory with the setuid bit:
 
 ```bash
 install -o root -g root -m 4755 target/x86_64-unknown-linux-musl/release/core-selynt \
     /usr/local/directadmin/plugins/selynt_panel/bin/core-selynt
 ```
 
-Verificar:
+Check:
 ```
 -rwsr-xr-x 1 root root ... core-selynt
 ```
 
 ---
 
-## Uso
+## Usage
 
 ```
-core-selynt [--debug] <COMANDO>
+core-selynt [--debug] <COMMAND>
 ```
 
-A flag `--debug` inclui um campo `_debug` no JSON de saída com `user`, `home` e `state_dir`.
+The `--debug` flag adds a `_debug` field to the output JSON with `user`, `home` and `state_dir`.
 
-Para debug em stderr durante desenvolvimento, definir `SELYNT_DEBUG=1`.
+For debug output on stderr during development, set `SELYNT_DEBUG=1`.
 
 ---
 
-## Comandos
+## Commands
 
-### Gerenciamento de apps
-
-```
-list                              Lista apps registrados do usuário
-status <name>                     Status (RUNNING/STOPPED) e PID
-start  <name>                     Inicia o app
-stop   <name> [--timeout N]       Para o app (padrão: 10s)
-restart <name>                    Para e reinicia
-add    <name> ...                 Registra novo app
-remove <name> [--delete-dir]      Remove o app (e opcionalmente o cwd)
-logs   <name> [--lines N]         Últimas N linhas de log stdout (padrão: 100)
-       [--stderr]                 Ler stderr em vez de stdout
-domains [--domain D]              Lista domínios/subdomínios do usuário
-set-node-version <name> <path>    Troca o runtime do app
-set-args <name> [--arg A ...]     Troca os argumentos do app (sem --arg, limpa)
-set-memory-max <name> <valor>     Define o teto de memória do app
-set-isolated --isolated <bool>    Liga/desliga o isolamento entre apps da conta
-status-isolated                   Estado atual do isolamento da conta
-set-locale <code>                 Idioma do painel para a conta
-```
-
-### Opções de `add`
+### App management
 
 ```
---type <tipo>            Tipo do app (obrigatório; ver tipos suportados)
---entry <arquivo>        Nome do arquivo de entrada (sem path, relativo ao cwd)
---host  <valor>          Identificador de host (usado como nome do socket Unix)
---cwd   <diretório>      Diretório raiz do app (padrão: apps/nodejs/{host})
---domain <domínio>       Domínio associado (opcional)
---subdomain <subdomínio> Subdomínio associado (opcional)
---node-version <path>    Caminho para o binário runtime (opcional). Omitido, resolve
-                         um caminho absoluto entre os que a detecção conhece — nunca
-                         o nome puro: o `PATH` do CGI não traz `/usr/local/bin`, e
-                         confiar nele fazia o app subir pelo shell e falhar pelo painel
---env KEY=VAL            Variável de ambiente (repetível)
---arg ARG                Argumento depois do arquivo de entrada (repetível, em
-                         ordem). Sem shell: cada um é um argumento só, e
-                         `${SELYNT_SOCKET}`/`${VAR}` do `.env` são expandidos.
-                         Até 64, de até 1024 bytes, sem quebra de linha
+list                              Lists the user's registered apps
+status <name>                     Status (RUNNING/STOPPED) and PID
+start  <name>                     Starts the app
+stop   <name> [--timeout N]       Stops the app (default: 10s)
+restart <name>                    Stops and starts again
+add    <name> ...                 Registers a new app
+remove <name> [--delete-dir]      Removes the app (and optionally its cwd)
+logs   <name> [--lines N]         Last N lines of the stdout log (default: 100)
+       [--stderr]                 Read stderr instead of stdout
+domains [--domain D]              Lists the user's domains/subdomains
+set-node-version <name> <path>    Changes the app's runtime
+set-args <name> [--arg A ...]     Replaces the app's arguments (no --arg clears them)
+set-memory-max <name> <value>     Sets the app's memory ceiling
+set-isolated --isolated <bool>    Turns isolation between the account's apps on/off
+status-isolated                   The account's current isolation state
+set-locale <code>                 Panel language for the account
 ```
 
-### Comandos admin (requer root ou o usuário web do painel)
+### `add` options
 
 ```
-admin version                        Versão do binário
-admin list                           Apps de todos os usuários
-admin detect-nodes                   Detecta runtimes instalados no sistema
-admin save-node-versions <idx...>    Salva versões selecionadas por índice
-admin save-default-isolated          Isolamento padrão para contas novas
-admin sockets                        Sockets do servidor e quais o app isolado alcança
-admin socket-allow <caminho>         Libera um socket global (recusa o atendido por root)
-admin socket-deny <caminho>          Tira um socket do app isolado, de qualquer origem
-admin socket-reset <caminho>         Volta o socket ao padrão
-admin set-locale <code>              Idioma padrão do painel no servidor
-admin diagnose                       Roda o diagnóstico da pilha de proxy
+--type <type>            App type (required; see supported types)
+--entry <file>           Entry file name (no path, relative to cwd)
+--host  <value>          Host identifier
+--cwd   <directory>      App root directory (default: apps/nodejs/{host})
+--domain <domain>        Associated domain (optional)
+--subdomain <subdomain>  Associated subdomain (optional)
+--node-version <path>    Path to the runtime binary (optional). When omitted, an
+                         absolute path is resolved among those detection knows —
+                         never the bare name: the CGI's `PATH` lacks
+                         `/usr/local/bin`, and relying on it made the app start
+                         from a shell and fail from the panel
+--env KEY=VAL            Environment variable (repeatable)
+--arg ARG                Argument after the entry file (repeatable, in order).
+                         No shell: each one is a single argument, and
+                         `${SELYNT_SOCKET}`/`${VAR}` from `.env` are expanded.
+                         Up to 64, each up to 1024 bytes, no line breaks
+```
+
+### Admin commands (require root or the panel's web user)
+
+```
+admin version                        Binary version
+admin list                           Apps of every user
+admin detect-nodes                   Detects runtimes installed on the system
+admin save-node-versions <idx...>    Saves the selected versions by index
+admin save-default-isolated          Default isolation for new accounts
+admin sockets                        Server sockets and which ones isolated apps reach
+admin socket-allow <path>            Allows a global socket (refuses one served by root)
+admin socket-deny <path>             Removes a socket from isolated apps, from any source
+admin socket-reset <path>            Returns the socket to its default
+admin set-locale <code>              Server default panel language
+admin diagnose                       Runs the proxy stack diagnostic
 ```
 
 ---
 
-## Variáveis de ambiente
+## Environment variables
 
-| Variável | Obrigatória | Descrição |
+| Variable | Required | Description |
 |---|---|---|
-| `USERNAME` | Depende | Conta para a qual o comando é executado. Obrigatória quando o chamador é root. Contas comuns só podem informar o próprio nome — qualquer outro é recusado |
-| `SELYNT_STATE_DIR` | Não | Sobrescreve o state dir. Honrada **apenas** para root e o usuário web do painel; conferir só o prefixo não bastava, porque `/var/lib/selynt_panel/<outra-conta>` também o satisfaz |
-| `SELYNT_WEB_USER` | Não | Usuário web para ACL (alternativa ao arquivo `etc/ols_web_user`) |
-| `SELYNT_DEBUG` | Não | `1` para logs de debug em stderr |
-| `NVM_DIR` | Não | Usado por `admin detect-nodes`. Aceita apenas caminhos sob `/opt/` ou `/usr/local/`: a detecção *executa* cada candidato para ler a versão, e sob `/home/` isso seria execução de código escolhido pela conta |
+| `USERNAME` | Depends | Account the command runs for. Required when the caller is root. Regular accounts may only give their own name — any other is refused |
+| `SELYNT_STATE_DIR` | No | Overrides the state dir. Honoured **only** for root and the panel's web user; checking just the prefix was not enough, since `/var/lib/selynt_panel/<other-account>` satisfies it too |
+| `SELYNT_WEB_USER` | No | Web user for the ACL (alternative to the `etc/ols_web_user` file) |
+| `SELYNT_DEBUG` | No | `1` for debug logs on stderr |
+| `NVM_DIR` | No | Used by `admin detect-nodes`. Only accepts paths under `/opt/` or `/usr/local/`: detection *runs* each candidate to read its version, and under `/home/` that would be running code chosen by the account |
 
 ---
 
-## Comportamento por tipo de app
+## Behaviour by app type
 
-| `--type` | Entrada | Comportamento |
+| `--type` | Entry | Behaviour |
 |---|---|---|
-| `node` | arquivo `.js` | Interpretado: o runtime é resolvido por caminho absoluto, e o `add` cria o arquivo de entrada se ele não existir |
-| `binary` | executável | Executado direto. O core não olha como o arquivo foi produzido — qualquer linguagem que gere um executável serve |
+| `node` | `.js` file | Interpreted: the runtime is resolved by absolute path, and `add` creates the entry file if it does not exist |
+| `binary` | executable | Run directly. The core does not look at how the file was produced — any language that produces an executable works |
 
 > [!NOTE]
-> O tipo `binary` chamava-se `rust`. O identificador antigo não é aceito: o core
-> nunca olhou a linguagem, então o nome prometia uma restrição que não existe.
+> The `binary` type used to be called `rust`. The old identifier is not
+> accepted: the core never looked at the language, so the name promised a
+> restriction that does not exist.
 
 > [!NOTE]
-> Cada tipo de app possui tratamento específico no `start` e no `add`. Variáveis de ambiente são sempre lidas do arquivo `.env` no cwd do app no momento do `start`, independente do tipo.
+> Each app type has specific handling in `start` and `add`. Environment variables are always read from the `.env` file in the app's cwd at `start`, regardless of type.
 
 ---
 
-## Comunicação via socket
+## Socket communication
 
-Apps **devem** escutar em Unix socket. O caminho do socket é passado via `SELYNT_HOST` e `SELYNT_SOCKET`.
+Apps **must** listen on a Unix socket. Its path is passed in `SELYNT_SOCKET`, and the app's host in `SELYNT_HOST`.
 
-Aplicações que abrirem portas TCP ou UDP são **encerradas imediatamente** (`SIGTERM` + `SIGKILL`) e o erro `network_port_forbidden` é retornado.
+A `bind()` to a fixed port on a non-loopback address is refused in the kernel (`EPERM`) by a BPF program attached to `selynt.slice`. A TCP `listen()` without `bind()`, which the hook does not see, is caught by the periodic sweep, which takes the app down with the `network_port_forbidden` error.
 
 ---
 
-## Estrutura de estado
+## State layout
 
 ```
 /var/lib/selynt_panel/{user}/
 ├── .run/
-│   ├── {name}.app     # Metadados (type, cwd, entry, host, ...)
-│   ├── {name}.pid     # PID atual
+│   ├── {name}.app     # Metadata (type, cwd, entry, host, ...)
+│   ├── {name}.pid     # Current PID
 │   └── {name}.meta    # uid + starttime + started_at (anti PID-reuse)
 ├── .sockets/
-│   └── {host}         # Unix socket do app
+│   └── {id}/app.sock  # The app's Unix socket (id: hash of the name, fixed length)
 └── .proxy/
-    └── {host}         # Marker de readiness para o proxy reverso
+    └── {host}         # Readiness marker for the reverse proxy
 
 {cwd}/
-├── .env               # Variáveis de ambiente do app
+├── .env               # The app's environment variables
 └── logs/
     ├── {name}.out.log
     └── {name}.err.log
@@ -204,47 +208,46 @@ Aplicações que abrirem portas TCP ou UDP são **encerradas imediatamente** (`S
 
 ---
 
-## Segurança
+## Security
 
-- **Drop de privilégio imediato:** `initgroups` + `setgid` + `setuid` + `prctl(PR_SET_NO_NEW_PRIVS)` antes de qualquer lógica de negócio
-- **Setsid em processos filhos:** cada app é spawnado com `setsid()` via `pre_exec`, tornando-o líder de sessão e evitando que sinais vazem para o processo pai
-- **Anti PID-reuse:** o PID é validado contra o `starttime` de `/proc/{pid}/stat` antes de enviar sinais
-- **Validação de UID:** `status` só reporta RUNNING se o PID pertencer ao usuário atual (`/proc/{pid}/status`)
-- **Autoridade pelo uid real:** quem pode agir sobre quem não vem de `USERNAME`, e sim do uid preservado pelo setuid. Contas comuns agem apenas como si mesmas, e os comandos `admin` exigem root ou o usuário web do painel
-- **`.app` pertence ao root:** é o arquivo que diz o que executar. Se a conta pudesse escrevê-lo, escolheria o que roda com privilégio; toda escrita passa por `write_as_root`, e metadado de outro dono é recusado
-- **Runtimes verificados antes de executar:** a detecção *executa* cada candidato para ler a versão, então só aceita binário do root em diretório não-gravável — árvores de runtime costumam ficar com o dono de quem as descompactou
-- **Isolamento entre apps da mesma conta:** com o isolamento ligado, cada app roda sem enxergar arquivos, processos ou sockets dos vizinhos
-- **Bloqueio de portas de rede:** TCP/UDP são verificados via `/proc/net/{tcp,tcp6,udp,udp6}` após o start, e uma varredura periódica derruba app que exponha porta alcançável de fora — bind em loopback continua permitido
-- **ACL no socket:** `setfacl` com fallback para `chmod` para o usuário web
-- **Validação de path traversal:** nomes de apps e `entry`/`host` são validados contra `..`, `/` e bytes nulos
-- **Criação atômica:** arquivos `.app` usam `create_new` para evitar race condition TOCTOU
-- **Log rotation:** arquivos maiores que 50 MB são truncados mantendo as últimas 5.000 linhas
+- **Immediate privilege drop:** `initgroups` + `setgid` + `setuid` + `prctl(PR_SET_NO_NEW_PRIVS)` before any business logic
+- **Setsid on child processes:** each app is spawned with `setsid()` via `pre_exec`, making it a session leader so signals do not leak to the parent
+- **Anti PID-reuse:** the PID is validated against `starttime` in `/proc/{pid}/stat` before sending signals
+- **UID validation:** `status` only reports RUNNING if the PID belongs to the current user (`/proc/{pid}/status`)
+- **Authority from the real uid:** who may act on whom does not come from `USERNAME` but from the uid preserved by setuid. Regular accounts act only as themselves, and `admin` commands require root or the panel's web user
+- **`.app` belongs to root:** it is the file that says what to execute. If the account could write it, it would choose what runs with privilege; every write goes through `write_as_root`, and metadata owned by anyone else is refused
+- **Runtimes verified before running:** detection *runs* each candidate to read its version, so it only accepts root-owned binaries in non-writable directories — runtime trees often keep the owner of whoever unpacked them
+- **Isolation between apps of the same account:** with isolation on, each app runs without seeing its neighbours' files, processes or sockets
+- **Network port blocking:** a `bind()` to a fixed port outside loopback is refused in the kernel (cgroup BPF); a periodic sweep takes down an app that still exposes a TCP port reachable from outside — loopback stays allowed
+- **Socket ACL:** `setfacl` with a `chmod` fallback for the web user
+- **Path traversal validation:** app names and `entry`/`host` are validated against `..`, `/` and null bytes
+- **Atomic creation:** `.app` files use `create_new` to avoid a TOCTOU race
+- **Log rotation:** files larger than 50 MB are truncated, keeping the last 5,000 lines
 
 ---
 
-## Contribuindo
+## Contributing
 
-Leia o [guia de contribuição](CONTRIBUTING.md) antes de abrir uma issue ou pull
-request — este binário é setuid root, e o guia explica o modelo de privilégio
-que toda mudança precisa respeitar. Valem também o
-[código de conduta](CODE_OF_CONDUCT.md) e a
-[política de uso de IA](AI-POLICY.md).
+Read the [contribution guide](CONTRIBUTING.md) before opening an issue or pull
+request — this binary is setuid root, and the guide explains the privilege
+model every change has to respect. The [code of conduct](CODE_OF_CONDUCT.md)
+and the [AI usage policy](AI-POLICY.md) apply as well.
 
-Falha de segurança **não** vai em issue pública: use o
-[relato privado](https://github.com/NullSablex/core-selynt/security/advisories/new),
-como descrito no [SECURITY.md](SECURITY.md).
+Security flaws do **not** go in a public issue: use
+[private reporting](https://github.com/NullSablex/core-selynt/security/advisories/new),
+as described in [SECURITY.md](SECURITY.md).
 
-## Componentes de terceiros
+## Third-party components
 
-O release deste repositório publica, junto do `core-selynt`, o executável
-`bwrap` ([Bubblewrap](https://github.com/containers/bubblewrap) 0.11.2,
-LGPL-2.0-or-later), usado para confinar a execução de comandos das aplicações.
+This repository's release ships, alongside `core-selynt`, the `bwrap`
+executable ([Bubblewrap](https://github.com/containers/bubblewrap) 0.11.2,
+LGPL-2.0-or-later), used to confine the applications' commands.
 
-É compilado sem modificações a partir do
-[commit oficial](https://github.com/containers/bubblewrap/tree/1b80120ef26a28e065e67f89bfef873f13bdd317)
-— fixado por SHA, não por tag — e invocado como processo externo, sem vínculo
-com o código deste projeto. Licença e detalhes em [`LICENSES/`](LICENSES/).
+It is built unmodified from the
+[official commit](https://github.com/containers/bubblewrap/tree/1b80120ef26a28e065e67f89bfef873f13bdd317)
+— pinned by SHA, not by tag — and invoked as an external process, with no
+linking to this project's code. License and details in [`LICENSES/`](LICENSES/).
 
-## Licença
+## License
 
-Copyright © 2026 [NullSablex](https://github.com/NullSablex). Licenciado sob a [GNU AGPL-3.0-or-later](LICENSE).
+Copyright © 2026 [NullSablex](https://github.com/NullSablex). Licensed under the [GNU AGPL-3.0-or-later](LICENSE).

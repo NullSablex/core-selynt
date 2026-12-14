@@ -55,17 +55,17 @@ pub fn read_proc_starttime(pid: u32) -> Option<u64> {
 }
 
 pub fn is_process_alive(pid: u32) -> bool {
-    // Zumbi já morreu: só espera o pai recolher o código de saída. Tratá-lo
-    // como vivo fazia um app que encerrava logo ao iniciar ser dado como
-    // "travado" e reportado com o motivo errado. Sem `/proc/<pid>/stat`, não
-    // existe.
+    // A zombie is already dead: it only waits for the parent to reap its exit
+    // code. Treating it as alive made an app that exited right at start be
+    // deemed "hung" and reported with the wrong reason. Without
+    // `/proc/<pid>/stat`, it does not exist.
     std::fs::read_to_string(format!("/proc/{pid}/stat"))
         .ok()
         .and_then(|c| {
-            let depois = c.rfind(')')?;
-            c.get(depois + 2..)?.chars().next()
+            let after = c.rfind(')')?;
+            c.get(after + 2..)?.chars().next()
         })
-        .is_some_and(|estado| estado != 'Z' && estado != 'X')
+        .is_some_and(|st| st != 'Z' && st != 'X')
 }
 
 /// Sum of `utime + stime` from `/proc/{pid}/stat` — total CPU ticks consumed.
@@ -318,7 +318,7 @@ mod liveness_tests {
         assert!(is_process_alive(std::process::id()));
     }
 
-    /// Filho que já saiu e não foi recolhido é zumbi: conta como morto.
+    /// A child that exited and was not reaped is a zombie: it counts as dead.
     #[test]
     fn a_zombie_is_not_alive() {
         let filho = std::process::Command::new("true").spawn().unwrap();

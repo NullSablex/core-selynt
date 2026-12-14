@@ -105,8 +105,8 @@ pub fn wrap_command(cmd: &Command, app_dir: &Path, sockets: &[super::sockets::Gr
     wrap_command_with(&bwrap, cmd, app_dir, sockets)
 }
 
-/// Como [`wrap_command`], com o caminho do bwrap dado — para poder ser testado
-/// sem o binário instalado.
+/// Like [`wrap_command`], with the bwrap path given — so it can be tested
+/// without the binary installed.
 pub fn wrap_command_with(
     bwrap: &str,
     cmd: &Command,
@@ -129,11 +129,11 @@ pub fn wrap_command_with(
         .arg("/tmp");
     run.args(super::sockets::bwrap_args(sockets));
     run
-        // Esconde os processos do host: sem isto o comando enxerga a lista
-        // inteira da máquina, incluindo linhas de comando de outras contas.
+        // Hides the host's processes: without this the command sees the whole
+        // machine's list, other accounts' command lines included.
         .arg("--unshare-pid")
-        // O job é filho do processo que o lançou e não deve sobreviver a ele,
-        // ao contrário da aplicação, que é destacada de propósito.
+        // The job is a child of the process that launched it and must not
+        // outlive it, unlike the application, which is detached on purpose.
         .arg("--die-with-parent");
 
     run.arg(cmd.get_program());
@@ -156,23 +156,24 @@ pub fn wrap_command_with(
     run
 }
 
-/// O `/etc/passwd` e o `/etc/group` que o app enxerga: só root, nobody e a
-/// própria conta.
+/// The `/etc/passwd` and `/etc/group` the app sees: only root, nobody and the
+/// account itself.
 ///
-/// O `/etc` entra inteiro e só leitura — o runtime precisa dele para DNS e
-/// certificados —, e com ele vinha a lista de todas as contas do servidor:
-/// o mapa que um app invadido usaria para escolher o próximo alvo. A conta é a
-/// dona do diretório da aplicação; nomes vêm do sistema, não do chamador.
+/// `/etc` comes in whole and read-only — the runtime needs it for DNS and
+/// certificates —, and with it came the list of every account on the server:
+/// the map a compromised app would use to pick its next target. The account is
+/// the owner of the application directory; names come from the system, not
+/// from the caller.
 fn identity_files(uid: u32, gid: u32) -> (String, String) {
-    let nome = crate::sys::auth::lookup_uid(uid).unwrap_or_else(|| uid.to_string());
-    let home = crate::sys::auth::lookup_home(&nome).unwrap_or_else(|| "/".to_string());
-    let grupo = group_name(gid).unwrap_or_else(|| nome.clone());
+    let user_name = crate::sys::auth::lookup_uid(uid).unwrap_or_else(|| uid.to_string());
+    let home = crate::sys::auth::lookup_home(&user_name).unwrap_or_else(|| "/".to_string());
+    let group = group_name(gid).unwrap_or_else(|| user_name.clone());
     let passwd = format!(
         "root:x:0:0:root:/root:/sbin/nologin\n\
-         {nome}:x:{uid}:{gid}::{home}:/bin/sh\n\
+         {user_name}:x:{uid}:{gid}::{home}:/bin/sh\n\
          nobody:x:65534:65534:nobody:/:/sbin/nologin\n"
     );
-    let group = format!("root:x:0:\n{grupo}:x:{gid}:\nnobody:x:65534:\n");
+    let group = format!("root:x:0:\n{group}:x:{gid}:\nnobody:x:65534:\n");
     (passwd, group)
 }
 
@@ -180,39 +181,39 @@ fn group_name(gid: u32) -> Option<String> {
     let content = std::fs::read_to_string("/etc/group").ok()?;
     content.lines().find_map(|l| {
         let mut f = l.split(':');
-        let nome = f.next()?;
+        let user_name = f.next()?;
         f.next()?;
-        (f.next()?.parse::<u32>().ok()? == gid).then(|| nome.to_string())
+        (f.next()?.parse::<u32>().ok()? == gid).then(|| user_name.to_string())
     })
 }
 
-/// Entrega um texto ao bwrap por um pipe, como arquivo só leitura no destino.
+/// Hands a text to bwrap through a pipe, as a read-only file at the destination.
 ///
-/// O conteúdo cabe no buffer do pipe (poucas linhas), então é escrito antes de
-/// o processo nascer. O lado de leitura fica aberto e herdável: é ele que o
-/// bwrap lê pelo número; morre junto com este processo, que é de vida curta.
+/// The content fits in the pipe buffer (a few lines), so it is written before
+/// the process is born. The read end stays open and inheritable: bwrap reads
+/// it by number; it dies with this process, which is short-lived.
 fn bind_data(run: &mut Command, data: &str, dest: &str) -> bool {
     use std::io::Write as _;
     use std::os::fd::IntoRawFd;
-    let Ok((leitura, escrita)) = nix::unistd::pipe() else {
+    let Ok((readable, writable)) = nix::unistd::pipe() else {
         return false;
     };
-    if std::fs::File::from(escrita)
+    if std::fs::File::from(writable)
         .write_all(data.as_bytes())
         .is_err()
     {
         return false;
     }
     let flags = nix::fcntl::FdFlag::empty();
-    if nix::fcntl::fcntl(&leitura, nix::fcntl::FcntlArg::F_SETFD(flags)).is_err() {
+    if nix::fcntl::fcntl(&readable, nix::fcntl::FcntlArg::F_SETFD(flags)).is_err() {
         return false;
     }
-    let fd = leitura.into_raw_fd();
+    let fd = readable.into_raw_fd();
     run.arg("--ro-bind-data").arg(fd.to_string()).arg(dest);
     true
 }
 
-/// Esconde do app as outras contas do servidor (ver [`identity_files`]).
+/// Hides the server's other accounts from the app (see [`identity_files`]).
 fn hide_other_accounts(run: &mut Command, app_dir: &Path) {
     use std::os::unix::fs::MetadataExt;
     let Ok(m) = std::fs::metadata(app_dir) else {
@@ -284,9 +285,9 @@ fn wrap_with(
 mod tests {
     use super::wrap_with;
 
-    /// Caminho fictício: o que se testa aqui é a montagem dos argumentos, não a
-    /// presença do binário. Antes os testes se pulavam quando o bwrap faltava,
-    /// e passavam sem verificar nada em toda máquina sem o painel instalado.
+    /// A fictitious path: what is tested here is how the arguments are built,
+    /// not the binary's presence. Tests used to skip when bwrap was missing,
+    /// and passed without checking anything on every machine without the panel.
     const BWRAP: &str = "/opt/bwrap";
     use std::path::Path;
     use std::process::Command;
@@ -382,14 +383,14 @@ mod tests {
 mod identity_tests {
     use super::identity_files;
 
-    /// Só root, a conta e nobody: nenhuma outra conta do servidor aparece.
+    /// Only root, the account and nobody: no other account on the server shows.
     #[test]
     fn only_root_the_account_and_nobody_are_listed() {
         let (passwd, group) = identity_files(4321, 4321);
-        let nomes: Vec<&str> = passwd.lines().filter_map(|l| l.split(':').next()).collect();
-        assert_eq!(nomes.len(), 3, "{nomes:?}");
-        assert_eq!(nomes[0], "root");
-        assert_eq!(nomes[2], "nobody");
+        let entries: Vec<&str> = passwd.lines().filter_map(|l| l.split(':').next()).collect();
+        assert_eq!(entries.len(), 3, "{entries:?}");
+        assert_eq!(entries[0], "root");
+        assert_eq!(entries[2], "nobody");
         assert!(passwd.contains(":4321:4321:"));
         assert_eq!(group.lines().count(), 3);
     }

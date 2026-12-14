@@ -89,8 +89,8 @@ pub fn init_state_dir(state_dir: &Path, uid: u32, gid: u32) -> Result<()> {
 /// privilege drop so the app can write logs after dropping.
 pub fn init_app_logs_dir(cwd: &Path, uid: u32, gid: u32) -> Result<()> {
     let logs_dir = cwd.join("logs");
-    // Roda como root, na pasta da conta: um link no lugar de `logs` levaria o
-    // chown e o chmod abaixo para outro lugar. Só diretório de verdade.
+    // Runs as root, in the account's directory: a link in place of `logs`
+    // would carry the chown and chmod below elsewhere. Real directories only.
     if std::fs::symlink_metadata(&logs_dir).is_err() {
         std::fs::create_dir(&logs_dir).with_context(|| format!("mkdir {}", logs_dir.display()))?;
     }
@@ -172,29 +172,29 @@ pub fn account_is_isolated(state_dir: &Path) -> bool {
     )
 }
 
-/// O padrão do servidor, a partir do conteúdo de `etc/default_isolated`.
+/// The server default, from the contents of `etc/default_isolated`.
 ///
-/// Separado para poder ser testado sem escrever no diretório do plugin.
-fn server_default_isolated(conteudo: Option<String>) -> bool {
-    conteudo.is_none_or(|v| v.trim() == "1")
+/// Split out so it can be tested without writing to the plugin directory.
+fn server_default_isolated(contents: Option<String>) -> bool {
+    contents.is_none_or(|v| v.trim() == "1")
 }
 
-/// Comandos npm que o painel sabe executar.
+/// npm commands the panel knows how to run.
 ///
-/// É o teto do preset: o admin escolhe quais destes ficam liberados, mas não
-/// acrescenta um que não esteja aqui. Comando novo é código novo no core, com a
-/// sua própria análise — `exec` e `publish`, por exemplo, nunca entram.
+/// The ceiling of the preset: the admin chooses which of these are allowed,
+/// but cannot add one that is not here. A new command is new code in the
+/// core, with its own analysis — `exec` and `publish`, for example, never get in.
 pub const NPM_COMMANDS: [&str; 4] = ["install", "update", "ci", "run"];
 
-/// Política do servidor para os comandos npm do painel.
+/// Server policy for the panel's npm commands.
 ///
-/// Uma só para o servidor inteiro, e só o admin altera: não há preset por
-/// conta nem exceção por revendedor.
+/// One for the whole server, changed only by the admin: no per-account preset
+/// nor reseller exception.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NpmPolicy {
-    /// Comandos liberados, na ordem de [`NPM_COMMANDS`].
+    /// Allowed commands, in [`NPM_COMMANDS`] order.
     pub commands: Vec<String>,
-    /// Se `install`, `update` e `ci` rodam com `--ignore-scripts`.
+    /// Whether `install`, `update` and `ci` run with `--ignore-scripts`.
     pub ignore_scripts: bool,
 }
 
@@ -210,7 +210,7 @@ impl NpmPolicy {
         })
     }
 
-    /// Conteúdo do arquivo `etc/npm_policy`.
+    /// Contents of the `etc/npm_policy` file.
     pub fn to_file(&self) -> String {
         format!(
             "commands={}\nignore_scripts={}\n",
@@ -219,8 +219,8 @@ impl NpmPolicy {
         )
     }
 
-    /// Monta a política a partir do que o admin pediu, descartando o que não é
-    /// comando conhecido.
+    /// Builds the policy from what the admin asked for, dropping anything that
+    /// is not a known command.
     pub fn from_request(commands: &str, ignore_scripts: bool) -> Self {
         Self {
             commands: known_commands(commands),
@@ -229,18 +229,18 @@ impl NpmPolicy {
     }
 }
 
-/// Os comandos conhecidos de uma lista separada por vírgula, na ordem do
-/// catálogo e sem repetição.
-fn known_commands(lista: &str) -> Vec<String> {
-    let pedidos: Vec<&str> = lista.split(',').map(str::trim).collect();
+/// The known commands in a comma-separated list, in catalog order and
+/// without repetition.
+fn known_commands(list: &str) -> Vec<String> {
+    let requested: Vec<&str> = list.split(',').map(str::trim).collect();
     NPM_COMMANDS
         .iter()
-        .filter(|c| pedidos.contains(c))
+        .filter(|c| requested.contains(c))
         .map(ToString::to_string)
         .collect()
 }
 
-/// A política em vigor, lida de `etc/npm_policy`.
+/// The policy in force, read from `etc/npm_policy`.
 pub fn npm_policy() -> NpmPolicy {
     parse_npm_policy(
         std::fs::read_to_string(format!("{PLUGIN_PATH}/etc/npm_policy"))
@@ -249,17 +249,17 @@ pub fn npm_policy() -> NpmPolicy {
     )
 }
 
-/// A política a partir do conteúdo do arquivo.
+/// The policy from the file's contents.
 ///
-/// Sem arquivo, vale o que o painel sempre fez: os quatro comandos, com os
-/// scripts de instalação desligados. Na dúvida, o lado seguro: só um `0`
-/// explícito libera os scripts, e comando desconhecido é descartado.
-fn parse_npm_policy(conteudo: Option<&str>) -> NpmPolicy {
-    let kv = conteudo.map_or_default(parse_kv);
+/// Without a file, what the panel always did applies: the four commands, with
+/// install scripts off. When in doubt, the safe side: only an explicit `0`
+/// allows the scripts, and an unknown command is dropped.
+fn parse_npm_policy(contents: Option<&str>) -> NpmPolicy {
+    let kv = contents.map_or_default(parse_kv);
 
     let commands = kv.get("commands").map_or_else(
         || NPM_COMMANDS.iter().map(ToString::to_string).collect(),
-        |lista| known_commands(lista),
+        |list| known_commands(list),
     );
     let ignore_scripts = kv.get("ignore_scripts").is_none_or(|v| v.trim() != "0");
 
@@ -324,18 +324,18 @@ pub fn active_socket_path(state_dir: &Path, meta: &AppMeta) -> PathBuf {
         .map_or_else(|| socket_path_for(state_dir, meta), PathBuf::from)
 }
 
-/// Onde fica a última falha de um app: `.run/<app>.last_error`.
+/// Where an app's last failure lives: `.run/<app>.last_error`.
 fn failure_path(state_dir: &Path, name: &str) -> PathBuf {
     state_dir.join(".run").join(format!("{name}.last_error"))
 }
 
-/// Grava por que o app caiu ou não subiu, para a tela poder dizer.
+/// Records why the app went down or did not come up, so the page can say.
 ///
-/// Antes disso a causa ia para o log do boot-recover ou do netguard, que
-/// ninguém lê, e a tela só mostrava "parado". `origin` diz quem viu a falha:
-/// `panel` (start pela tela), `boot` (recuperação após reinício) ou
-/// `netguard` (varredura de portas). Grava pelo caminho que não segue
-/// symlink; rodando como root, devolve o arquivo à conta dona do estado.
+/// Before this the cause went to the boot-recover or netguard log, which
+/// nobody reads, and the page only showed "stopped". `origin` says who saw
+/// the failure: `panel` (start from the page), `boot` (recovery after a
+/// reboot) or `netguard` (port sweep). Writes through the path that does not
+/// follow symlinks; running as root, hands the file back to the state's owner.
 pub fn record_failure(state_dir: &Path, name: &str, code: &str, message: &str, origin: &str) {
     let path = failure_path(state_dir, name);
     let at = std::time::SystemTime::now()
@@ -355,12 +355,12 @@ pub fn record_failure(state_dir: &Path, name: &str, code: &str, message: &str, o
     }
 }
 
-/// Apaga o registro: o app subiu, ou alguém o parou de propósito.
+/// Clears the record: the app came up, or someone stopped it on purpose.
 pub fn clear_failure(state_dir: &Path, name: &str) {
     let _ = std::fs::remove_file(failure_path(state_dir, name));
 }
 
-/// A última falha registrada, ou `null`.
+/// The last recorded failure, or `null`.
 pub fn read_failure(state_dir: &Path, name: &str) -> serde_json::Value {
     let path = failure_path(state_dir, name);
     if !super::fs::is_regular_file(&path) {
@@ -372,28 +372,28 @@ pub fn read_failure(state_dir: &Path, name: &str) -> serde_json::Value {
         .unwrap_or(serde_json::Value::Null)
 }
 
-/// Se o app deveria estar no ar e não está: marcado para rodar (`.enabled`) e
-/// parado. Pega também a queda do próprio app, que não passa por erro do
-/// painel nenhum.
+/// Whether the app should be up and is not: marked to run (`.enabled`) and
+/// stopped. Also catches the app crashing on its own, which goes through no
+/// panel error at all.
 pub fn stopped_unexpectedly(state_dir: &Path, name: &str, status: &str) -> bool {
     status != "RUNNING"
         && super::fs::is_regular_file(&state_dir.join(".run").join(format!("{name}.enabled")))
 }
 
-/// Maior caminho que cabe em `sockaddr_un.sun_path` (108 bytes com o NUL).
+/// Longest path that fits in `sockaddr_un.sun_path` (108 bytes with the NUL).
 ///
-/// É ABI do kernel, não escolha do painel: nenhum processo faz `bind()` ou
-/// `connect()` num socket Unix de caminho maior. O app escuta neste caminho e
-/// o servidor web conecta nele, então os dois lados falhariam.
+/// Kernel ABI, not a panel choice: no process can `bind()` or `connect()` a
+/// Unix socket with a longer path. The app listens on this path and the web
+/// server connects to it, so both sides would fail.
 pub const SUN_PATH_MAX: usize = 107;
 
-/// Identificador de tamanho fixo do diretório de socket de um app.
+/// Fixed-size identifier of an app's socket directory.
 ///
-/// O caminho já foi montado com o nome do app e o domínio — até 64 e 253
-/// caracteres —, e passava do limite de `sun_path` sem nenhum aviso: o app
-/// nunca ficava pronto e o proxy respondia 503. Aqui o nome entra num hash
-/// FNV-1a de 64 bits, e o caminho fica com tamanho constante. A unicidade
-/// dentro da conta é verificada no `add`, não presumida.
+/// The path used to be built from the app name and the domain — up to 64 and
+/// 253 characters — and went past the `sun_path` limit without any warning:
+/// the app never became ready and the proxy answered 503. Here the name goes
+/// through a 64-bit FNV-1a hash, and the path has a constant length.
+/// Uniqueness within the account is checked at `add`, not assumed.
 pub fn socket_id(name: &str) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in name.bytes() {
@@ -405,10 +405,10 @@ pub fn socket_id(name: &str) -> String {
 
 /// Where an app's Unix socket lives: `.sockets/<id>/app.sock`.
 ///
-/// Um diretório por app, com ou sem isolamento: isolado, o sandbox monta só
-/// esse diretório no namespace, e o socket de um vizinho nem existe ali. O
-/// arquivo continua real no host — o proxy precisa alcançá-lo. Nada de tamanho
-/// variável entra no caminho além do diretório de estado da conta.
+/// One directory per app, isolated or not: isolated, the sandbox mounts only
+/// that directory in the namespace, and a neighbour's socket does not even
+/// exist there. The file stays real on the host — the proxy has to reach it.
+/// Nothing of variable length enters the path beyond the account's state dir.
 pub fn socket_path_for(state_dir: &Path, meta: &AppMeta) -> PathBuf {
     state_dir
         .join(".sockets")
@@ -416,12 +416,12 @@ pub fn socket_path_for(state_dir: &Path, meta: &AppMeta) -> PathBuf {
         .join("app.sock")
 }
 
-/// Apaga o socket com que o app subiu e o diretório dele, se ficar vazio.
+/// Deletes the socket the app came up with, and its directory if left empty.
 ///
-/// O diretório é do app (`.sockets/<id>`, ou `.sockets/<nome>` no layout
-/// anterior): deixá-lo para trás acumulava pastas vazias a cada troca de
-/// layout. `remove_dir` só apaga diretório vazio, e o `.sockets` compartilhado
-/// nunca é alvo.
+/// The directory is the app's (`.sockets/<id>`, or `.sockets/<name>` in the
+/// previous layout): leaving it behind piled up empty folders at every layout
+/// change. `remove_dir` only deletes empty directories, and the shared
+/// `.sockets` is never a target.
 pub fn remove_socket(state_dir: &Path, meta: &AppMeta) {
     let socket = active_socket_path(state_dir, meta);
     let _ = std::fs::remove_file(&socket);
@@ -430,7 +430,7 @@ pub fn remove_socket(state_dir: &Path, meta: &AppMeta) {
     }
 }
 
-/// Se o caminho cabe num `sockaddr_un`.
+/// Whether the path fits in a `sockaddr_un`.
 pub fn socket_path_fits(path: &Path) -> bool {
     path.as_os_str().len() <= SUN_PATH_MAX
 }
@@ -524,10 +524,10 @@ pub fn get_web_user() -> String {
 mod default_isolated_tests {
     use super::server_default_isolated;
 
-    /// Sem nada configurado, o isolamento vale. Foi uma inversão deliberada: só
-    /// passou a ser possível quando o painel passou a distribuir o próprio
-    /// bubblewrap, e antes disso ligar por padrão teria recusado iniciar
-    /// aplicações em servidores sem o pacote da distribuição.
+    /// With nothing configured, isolation applies. A deliberate inversion: it
+    /// only became possible once the panel shipped its own bubblewrap, and
+    /// before that, on by default would have refused to start applications on
+    /// servers without the distribution package.
     #[test]
     fn isolation_is_on_when_nothing_was_configured() {
         assert!(server_default_isolated(None));
@@ -541,8 +541,8 @@ mod default_isolated_tests {
         assert!(!server_default_isolated(Some("0\n".to_string())));
     }
 
-    /// Um arquivo vazio ou corrompido não pode ligar o isolamento por engano:
-    /// só o `1` explícito conta como escolha por ligar.
+    /// An empty or corrupted file cannot turn isolation on by mistake: only an
+    /// explicit `1` counts as choosing on.
     #[test]
     fn only_an_explicit_one_counts_as_enabled() {
         assert!(!server_default_isolated(Some(String::new())));
@@ -554,7 +554,7 @@ mod default_isolated_tests {
 mod npm_policy_tests {
     use super::{NPM_COMMANDS, NpmPolicy, parse_npm_policy};
 
-    /// Sem preset gravado, o comportamento é o de antes de ele existir.
+    /// With no preset recorded, the behaviour is the one from before it existed.
     #[test]
     fn without_a_file_everything_is_allowed_and_scripts_stay_off() {
         let p = parse_npm_policy(None);
@@ -569,15 +569,15 @@ mod npm_policy_tests {
         assert_eq!(parse_npm_policy(Some(&p.to_file())), p);
     }
 
-    /// O arquivo não amplia o catálogo: um comando que o core não conhece não
-    /// vira comando por estar escrito ali.
+    /// The file does not widen the catalog: a command the core does not know
+    /// does not become one by being written there.
     #[test]
     fn unknown_commands_are_dropped() {
         let p = parse_npm_policy(Some("commands=install,exec, publish ,run\n"));
         assert_eq!(p.commands, ["install", "run"]);
     }
 
-    /// Lista vazia é escolha do admin — nada liberado —, não arquivo ausente.
+    /// An empty list is the admin's choice — nothing allowed —, not a missing file.
     #[test]
     fn an_empty_list_allows_nothing() {
         let p = parse_npm_policy(Some("commands=\nignore_scripts=1\n"));
@@ -585,7 +585,7 @@ mod npm_policy_tests {
         assert!(!p.allows("install"));
     }
 
-    /// Só o `0` explícito libera os scripts de instalação.
+    /// Only an explicit `0` allows install scripts.
     #[test]
     fn only_an_explicit_zero_enables_install_scripts() {
         for v in ["1", "", "lixo", "false"] {
@@ -617,8 +617,9 @@ mod socket_path_tests {
         }
     }
 
-    /// O pior caso que o painel aceita — nome de 64 e domínio de 253 — cabe
-    /// com folga. Antes, só o nome já passava do limite.
+    /// The worst case the panel accepts — a 64-character name and a
+    /// 253-character domain — fits with room to spare. Before, the name alone
+    /// went over the limit.
     #[test]
     fn the_longest_name_and_host_still_fit() {
         let state = Path::new("/var/lib/selynt_panel/uma-conta-de-nome-longo");
@@ -628,7 +629,7 @@ mod socket_path_tests {
         assert!(p.as_os_str().len() < SUN_PATH_MAX - 20);
     }
 
-    /// O domínio não entra no caminho: trocar o host não move o socket.
+    /// The domain is not in the path: changing the host does not move the socket.
     #[test]
     fn the_host_does_not_shape_the_path() {
         let state = Path::new("/var/lib/selynt_panel/bob");
@@ -648,8 +649,8 @@ mod socket_path_tests {
         assert_eq!(socket_id(&"z".repeat(64)).len(), 16);
     }
 
-    /// A pasta do app sai junto com o socket; a `.sockets` compartilhada,
-    /// onde o layout antigo sem isolamento punha o socket direto, fica.
+    /// The app's folder goes with the socket; the shared `.sockets`, where the
+    /// old non-isolated layout put the socket directly, stays.
     #[test]
     fn removing_the_socket_takes_the_app_folder_but_not_the_shared_one() {
         let base = std::env::temp_dir().join(format!("selynt-rmsock-{}", std::process::id()));
@@ -658,19 +659,19 @@ mod socket_path_tests {
         let sockets = base.join(".sockets");
         std::fs::create_dir_all(&run).unwrap();
 
-        for (nome, socket) in [
+        for (app_name, socket) in [
             ("novo", sockets.join("abc").join("app.sock")),
             ("antigo", sockets.join("antigo.exemplo.com")),
         ] {
             std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
             std::fs::write(&socket, "").unwrap();
             std::fs::write(
-                run.join(format!("{nome}.meta")),
+                run.join(format!("{app_name}.meta")),
                 format!("socket={}\n", socket.display()),
             )
             .unwrap();
-            super::remove_socket(&base, &meta(nome, "x.exemplo.com"));
-            assert!(!socket.exists(), "{nome}: o socket ficou");
+            super::remove_socket(&base, &meta(app_name, "x.exemplo.com"));
+            assert!(!socket.exists(), "{app_name}: o socket ficou");
         }
         assert!(!sockets.join("abc").exists(), "a pasta do app ficou");
         assert!(sockets.is_dir(), "a pasta compartilhada foi apagada");
@@ -707,7 +708,7 @@ mod failure_tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// Marcado para rodar e parado: caiu sem ninguém pedir.
+    /// Marked to run and stopped: it went down without anyone asking.
     #[test]
     fn enabled_and_stopped_means_it_went_down_on_its_own() {
         let d = std::env::temp_dir().join(format!("selynt-queda-{}", std::process::id()));

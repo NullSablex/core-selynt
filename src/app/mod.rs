@@ -57,7 +57,7 @@ pub fn start_app_detached(username: &str, name: &str) -> bool {
     .arg("start")
     .arg(name)
     .env("USERNAME", username)
-    // A falha, se houver, fica registrada como vinda da recuperação no boot.
+    // A failure, if any, is recorded as coming from boot recovery.
     .env("SELYNT_ORIGIN", "boot")
     .stdout(std::process::Stdio::piped())
     .stderr(std::process::Stdio::piped())

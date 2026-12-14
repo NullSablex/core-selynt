@@ -33,10 +33,10 @@ pub fn expected_mode(path: &Path) -> u32 {
     if (s.contains("/scripts/") && s.ends_with(".sh")) || s.contains("/hooks/") {
         return 0o755;
     }
-    // Os executáveis que o plugin distribui. Sem esta regra o `setup` deixava o
-    // bubblewrap em 644 a cada instalação, e sem ele o painel recusa todo app
-    // isolado e todo comando npm. O `core-selynt` também cai aqui, mas recebe
-    // o 4755 à parte, depois do chown que limparia o setuid.
+    // The executables the plugin ships. Without this rule `setup` left
+    // bubblewrap at 644 on every install, and without it the panel refuses
+    // every isolated app and every npm command. `core-selynt` falls here too,
+    // but gets its 4755 separately, after the chown that would clear setuid.
     if s.contains("/bin/") {
         return 0o755;
     }
@@ -104,8 +104,8 @@ mod tests {
         assert_eq!(expected_mode(Path::new("/x/hooks/anything")), 0o755);
     }
 
-    /// O bubblewrap distribuído com o plugin tem de continuar executável depois
-    /// de cada instalação.
+    /// The bubblewrap shipped with the plugin must stay executable after every
+    /// install.
     #[test]
     fn bundled_binaries_are_executable() {
         assert_eq!(expected_mode(Path::new("/x/bin/bwrap")), 0o755);

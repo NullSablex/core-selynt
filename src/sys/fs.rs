@@ -15,10 +15,11 @@ use anyhow::{Context, Result};
 /// `.run` is deliberately root-owned — see `init_state_dir` — so sweeping it
 /// into the recursive chown would undo that on every single invocation.
 ///
-/// Roda como root numa árvore onde a conta escreve, então o tipo de cada
-/// entrada é lido sem seguir symlink: só se desce em diretório de verdade, só
-/// se troca dono de arquivo comum e diretório. Socket, link e FIFO ficam como
-/// estão — os sockets já são da conta, criados pelo próprio app.
+/// Runs as root over a tree the account writes to, so each entry's type is
+/// read without following symlinks: it only descends into real directories,
+/// and only changes the owner of regular files and directories. Sockets,
+/// links and FIFOs stay as they are — the sockets are already the account's,
+/// created by the app itself.
 pub(super) fn chown_recursive(path: &Path, uid: u32, gid: u32) -> Result<()> {
     if path.file_name().is_some_and(|n| n == ".run") {
         return Ok(());
@@ -53,13 +54,13 @@ pub fn parse_kv(content: &str) -> HashMap<String, String> {
         .collect()
 }
 
-/// Abre um caminho existente sem seguir symlink, para alterar o próprio objeto.
+/// Opens an existing path without following symlinks, to change the object itself.
 ///
-/// O binário roda como root e grava em pastas onde a conta também escreve;
-/// seguir um link ali deixaria a conta escolher o que o root altera. Com o
-/// descritor em mãos, `fchmod`/`fchown` agem sobre o que foi aberto — não há
-/// janela entre conferir e alterar. `O_NONBLOCK` evita travar num FIFO
-/// plantado no lugar do arquivo.
+/// The binary runs as root and writes into folders the account also writes
+/// to; following a link there would let the account choose what root
+/// changes. With the descriptor in hand, `fchmod`/`fchown` act on what was
+/// opened — there is no window between checking and changing. `O_NONBLOCK`
+/// avoids hanging on a FIFO planted in place of the file.
 fn open_nofollow(path: &Path) -> Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
     let f = std::fs::OpenOptions::new()
@@ -74,18 +75,18 @@ fn open_nofollow(path: &Path) -> Result<std::fs::File> {
     Ok(f)
 }
 
-/// Se o caminho é um arquivo comum, sem seguir symlink.
+/// Whether the path is a regular file, without following symlinks.
 pub fn is_regular_file(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file())
 }
 
-/// Se o caminho é um diretório de verdade, sem seguir symlink.
+/// Whether the path is a real directory, without following symlinks.
 pub fn is_real_dir(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_dir())
 }
 
-/// Abre para acrescentar, criando se faltar e esvaziando antes, sem seguir
-/// symlink. Para os logs que o lado root abre em nome da aplicação.
+/// Opens for appending, creating it if missing and truncating first, without
+/// following symlinks. For the logs the root side opens on the app's behalf.
 pub fn open_log_nofollow(path: &Path, truncate: bool) -> Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
     if truncate {
@@ -109,11 +110,11 @@ pub fn open_log_nofollow(path: &Path, truncate: bool) -> Result<std::fs::File> {
     Ok(f)
 }
 
-/// Troca dono e grupo do arquivo ou diretório, recusando symlink.
+/// Changes owner and group of the file or directory, refusing symlinks.
 pub fn chown_path(path: &Path, uid: u32, gid: u32) -> Result<()> {
     use std::os::fd::AsRawFd;
     let f = open_nofollow(path)?;
-    // SAFETY: o descritor é válido enquanto `f` vive.
+    // SAFETY: the descriptor is valid while `f` lives.
     if unsafe { libc::fchown(f.as_raw_fd(), uid, gid) } != 0 {
         anyhow::bail!(
             "chown {}: {}",
@@ -124,21 +125,21 @@ pub fn chown_path(path: &Path, uid: u32, gid: u32) -> Result<()> {
     Ok(())
 }
 
-/// Troca o modo do arquivo ou diretório, recusando symlink.
+/// Changes the mode of the file or directory, refusing symlinks.
 pub fn set_perm(path: &Path, mode: u32) -> Result<()> {
     open_nofollow(path)?
         .set_permissions(std::fs::Permissions::from_mode(mode))
         .with_context(|| format!("chmod {mode:o} {}", path.display()))
 }
 
-/// Grava o arquivo inteiro de uma vez: temporário ao lado e `rename` por cima.
+/// Writes the whole file at once: a temporary next to it and `rename` over it.
 ///
-/// O temporário tem nome imprevisível e nasce com `O_EXCL | O_NOFOLLOW`: se
-/// qualquer coisa já ocupar o nome, a abertura falha em vez de seguir um link.
-/// O nome fixo de antes (`.<arquivo>.tmp`) deixava a conta, que escreve nas
-/// mesmas pastas, apontá-lo para um arquivo do sistema e fazer o root gravar
-/// lá. O `rename` substitui o próprio caminho final, mesmo que seja um link,
-/// sem segui-lo.
+/// The temporary has an unpredictable name and is created with
+/// `O_EXCL | O_NOFOLLOW`: if anything already holds the name, opening fails
+/// instead of following a link. The old fixed name (`.<file>.tmp`) let the
+/// account, which writes in the same folders, point it at a system file and
+/// make root write there. `rename` replaces the final path itself, even if it
+/// is a link, without following it.
 pub fn atomic_write(path: &Path, content: &[u8]) -> Result<()> {
     use std::io::Write as _;
     use std::os::unix::fs::OpenOptionsExt;
@@ -181,19 +182,19 @@ mod safe_write_tests {
         d
     }
 
-    /// Um link no lugar do arquivo final é substituído, não seguido: o alvo
-    /// fica intacto.
+    /// A link in place of the final file is replaced, not followed: the target
+    /// stays intact.
     #[test]
     fn writing_over_a_symlink_replaces_the_link() {
         let d = dir("link");
-        let alvo = d.join("alvo");
-        std::fs::write(&alvo, "INTACTO").unwrap();
+        let target = d.join("alvo");
+        std::fs::write(&target, "INTACTO").unwrap();
         let final_ = d.join("estado");
-        std::os::unix::fs::symlink(&alvo, &final_).unwrap();
+        std::os::unix::fs::symlink(&target, &final_).unwrap();
 
         atomic_write(&final_, b"novo").unwrap();
 
-        assert_eq!(std::fs::read_to_string(&alvo).unwrap(), "INTACTO");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "INTACTO");
         assert!(
             !std::fs::symlink_metadata(&final_)
                 .unwrap()
@@ -204,24 +205,25 @@ mod safe_write_tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// Nenhum temporário fica para trás, nem com sucesso nem com falha.
+    /// No temporary is left behind, on success or on failure.
     #[test]
     fn no_temporary_file_is_left_behind() {
         let d = dir("tmp");
         atomic_write(&d.join("a"), b"x").unwrap();
         assert!(atomic_write(&d.join("sem-pasta").join("b"), b"x").is_err());
-        let sobras: Vec<_> = std::fs::read_dir(&d)
+        let leftovers: Vec<_> = std::fs::read_dir(&d)
             .unwrap()
             .flatten()
             .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
             .collect();
-        assert!(sobras.is_empty(), "{sobras:?}");
+        assert!(leftovers.is_empty(), "{leftovers:?}");
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// O chown recursivo do diretório de estado atravessa sockets e links sem
-    /// abortar e sem seguir link para fora da árvore. Faltou no primeiro teste:
-    /// o diretório real tem os sockets dos apps, e o comando inteiro falhava.
+    /// The recursive chown of the state directory crosses sockets and links
+    /// without aborting and without following links out of the tree. Missed in
+    /// the first test: the real directory has the apps' sockets, and the whole
+    /// command failed.
     #[test]
     fn recursive_chown_skips_sockets_and_links() {
         let d = dir("rec");
@@ -233,7 +235,7 @@ mod safe_write_tests {
         std::os::unix::fs::symlink(&fora, d.join("link-dir")).unwrap();
         std::fs::write(d.join("locale"), "pt-br").unwrap();
 
-        // Para o próprio dono, o chown é permitido mesmo sem root.
+        // For its own owner, chown is allowed even without root.
         let uid = unsafe { libc::getuid() };
         let gid = unsafe { libc::getgid() };
         super::chown_recursive(&d, uid, gid).unwrap();
@@ -241,25 +243,25 @@ mod safe_write_tests {
         let _ = std::fs::remove_dir_all(&fora);
     }
 
-    /// Modo e dono recusam link em vez de alterar o que ele aponta.
+    /// Mode and owner refuse a link instead of changing what it points to.
     #[test]
     fn mode_and_owner_refuse_symlinks() {
         let d = dir("perm");
-        let alvo = d.join("alvo");
-        std::fs::write(&alvo, "x").unwrap();
-        std::fs::set_permissions(&alvo, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let target = d.join("alvo");
+        std::fs::write(&target, "x").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
         let link = d.join("link");
-        std::os::unix::fs::symlink(&alvo, &link).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
 
         assert!(set_perm(&link, 0o777).is_err());
         assert!(chown_path(&link, 0, 0).is_err());
-        let modo = std::fs::metadata(&alvo).unwrap().permissions().mode() & 0o777;
-        assert_eq!(modo, 0o600, "o alvo do link foi alterado");
+        let mode = std::fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "o alvo do link foi alterado");
 
-        // No próprio arquivo, funciona.
-        set_perm(&alvo, 0o640).unwrap();
-        let modo = std::fs::metadata(&alvo).unwrap().permissions().mode() & 0o777;
-        assert_eq!(modo, 0o640);
+        // On the file itself, it works.
+        set_perm(&target, 0o640).unwrap();
+        let mode = std::fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o640);
         let _ = std::fs::remove_dir_all(&d);
     }
 }
