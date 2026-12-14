@@ -87,6 +87,10 @@ enum Commands {
         /// Also delete the app's `cwd` directory.
         #[arg(long)]
         delete_dir: bool,
+        /// With `--delete-dir`, proceed even though other apps use the same
+        /// directory; they are removed too, since their files go with it.
+        #[arg(long)]
+        confirm_shared: bool,
     },
 
     /// Updates the Node.js runtime path of an existing app.

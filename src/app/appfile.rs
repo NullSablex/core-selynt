@@ -129,6 +129,20 @@ pub fn create_for_add(
         return Err(err);
     }
 
+    // One app inside another's directory is refused: deleting the outer one
+    // with its directory would take the inner one along, and each would see
+    // the other's files. Sharing the very same directory stays allowed —
+    // `remove --delete-dir` asks for confirmation in that case.
+    if let Some((other, _)) = super::validate::overlapping_apps(state_dir, args.name, &cwd)
+        .into_iter()
+        .find(|(_, o)| *o == super::validate::Overlap::Nested)
+    {
+        return Err((
+            "cwd_nested".into(),
+            format!("the directory is inside, or contains, the directory of app '{other}'"),
+        ));
+    }
+
     for (field, value) in [
         ("type", args.app_type),
         ("cwd", cwd.as_str()),

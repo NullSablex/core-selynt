@@ -484,6 +484,7 @@ pub fn cmd_remove(
     name: &str,
     delete_dir: bool,
     meta: Option<AppMeta>,
+    also: &[(String, AppMeta)],
     dbg: Option<&Value>,
 ) -> ! {
     // The prelude removed the root-owned `.app` and handed the metadata over,
@@ -493,8 +494,13 @@ pub fn cmd_remove(
     };
 
     stop_internal(state_dir, name, &meta, 10);
-
     remove_run_state(state_dir, name, &meta);
+
+    // Apps sharing the directory the user confirmed deleting.
+    for (n, m) in also {
+        stop_internal(state_dir, n, m, 10);
+        remove_run_state(state_dir, n, m);
+    }
 
     let cwd_path = PathBuf::from(&meta.cwd);
 
@@ -530,7 +536,8 @@ pub fn cmd_remove(
     }
 
     signal_sync();
-    success(with_debug(json!({}), dbg))
+    let removed: Vec<&str> = also.iter().map(|(n, _)| n.as_str()).collect();
+    success(with_debug(json!({ "also_removed": removed }), dbg))
 }
 
 /// Receives data pre-loaded as root (before the privilege drop). Each entry is
