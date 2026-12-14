@@ -269,6 +269,46 @@ fn parse_npm_policy(conteudo: Option<&str>) -> NpmPolicy {
     }
 }
 
+/// Server policy for running a binary app's own commands from the panel.
+///
+/// Its own switch, separate from [`NpmPolicy`]: each group of commands is
+/// decided on its own, and turning one off leaves the other as it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BinaryPolicy {
+    /// Whether accounts may run their binary with arguments as a job.
+    pub enabled: bool,
+}
+
+impl BinaryPolicy {
+    pub fn to_json(self) -> serde_json::Value {
+        serde_json::json!({ "enabled": self.enabled })
+    }
+
+    /// Contents of `etc/binary_policy`.
+    pub fn to_file(self) -> String {
+        format!("enabled={}\n", u8::from(self.enabled))
+    }
+}
+
+/// The policy in force, read from `etc/binary_policy`.
+pub fn binary_policy() -> BinaryPolicy {
+    parse_binary_policy(
+        std::fs::read_to_string(format!("{PLUGIN_PATH}/etc/binary_policy"))
+            .ok()
+            .as_deref(),
+    )
+}
+
+/// Without a file it is enabled: the command runs as the account, in the same
+/// sandbox and limits as the app itself, so it reaches nothing the app could
+/// not. Only an explicit `0` turns it off.
+fn parse_binary_policy(contents: Option<&str>) -> BinaryPolicy {
+    let kv = contents.map_or_default(parse_kv);
+    BinaryPolicy {
+        enabled: kv.get("enabled").is_none_or(|v| v.trim() != "0"),
+    }
+}
+
 /// The socket path a running app actually has, recorded when it started.
 ///
 /// Not the same as `socket_path_for` once the isolation mode changes: the path

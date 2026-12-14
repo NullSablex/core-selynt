@@ -3,6 +3,7 @@
 
 pub mod appfile;
 pub mod args;
+pub mod bincmd;
 pub mod boot;
 pub mod commands;
 pub mod dotenv;
