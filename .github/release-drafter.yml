@@ -3,54 +3,67 @@ tag-template: 'v$RESOLVED_VERSION'
 
 categories:
   - title: 'New features'
-    labels:
-      - 'feat'
-      - 'feature'
-      - 'enhancement'
+    when:
+      labels:
+        - 'feat'
+        - 'feature'
+        - 'enhancement'
   - title: 'Fixes'
-    labels:
-      - 'fix'
-      - 'bugfix'
-      - 'bug'
+    when:
+      labels:
+        - 'fix'
+        - 'bugfix'
+        - 'bug'
   - title: 'Security'
-    labels:
-      - 'security'
+    when:
+      labels:
+        - 'security'
   - title: 'Documentation'
-    labels:
-      - 'docs'
-      - 'documentation'
+    when:
+      labels:
+        - 'docs'
+        - 'documentation'
   - title: 'Maintenance'
-    labels:
-      - 'chore'
-      - 'ci'
-      - 'refactor'
-      - 'deps'
-      - 'dependencies'
+    when:
+      labels:
+        - 'chore'
+        - 'ci'
+        - 'refactor'
+        - 'deps'
+        - 'dependencies'
 
-change-template: '- $TITLE @$AUTHOR (#$NUMBER)'
+  # Version resolution: the highest matching increment wins; the last entry,
+  # with no condition, is the fallback when no label matches.
+  - type: 'version-resolver'
+    semver-increment: 'major'
+    when:
+      labels:
+        - 'major'
+        - 'breaking'
+        - 'breaking-change'
+  - type: 'version-resolver'
+    semver-increment: 'minor'
+    when:
+      labels:
+        - 'minor'
+        - 'feat'
+        - 'feature'
+        - 'enhancement'
+  - type: 'version-resolver'
+    semver-increment: 'patch'
+    when:
+      labels:
+        - 'patch'
+        - 'fix'
+        - 'bugfix'
+        - 'docs'
+        - 'chore'
+        - 'ci'
+  - type: 'version-resolver'
+    semver-increment: 'patch'
+
+change-template: '- $CHANGE_TITLE $CHANGE_AUTHORS ($CHANGE_REFERENCE)'
 change-title-escapes: '\<*_&'
-
-version-resolver:
-  major:
-    labels:
-      - 'major'
-      - 'breaking'
-      - 'breaking-change'
-  minor:
-    labels:
-      - 'minor'
-      - 'feat'
-      - 'feature'
-      - 'enhancement'
-  patch:
-    labels:
-      - 'patch'
-      - 'fix'
-      - 'bugfix'
-      - 'docs'
-      - 'chore'
-      - 'ci'
-  default: patch
 
 template: |
   $CHANGES
