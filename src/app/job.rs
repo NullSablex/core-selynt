@@ -513,7 +513,11 @@ pub fn launch(
         .arg("--property=KillSignal=SIGINT")
         .arg("--property=TimeoutStopSec=5")
         // Safety ceiling, above the limit the job applies itself.
-        .arg(format!("--property=RuntimeMaxSec={}", TIMEOUT_SECS + 60));
+        .arg(format!("--property=RuntimeMaxSec={}", TIMEOUT_SECS + 60))
+        .arg(format!(
+            "--property=TasksMax={}",
+            crate::limits::usage::APP_TASKS_MAX
+        ));
     if let Some(l) = crate::limits::usage::app_limits_for(state_dir, username, app, &req.meta) {
         run.arg(format!("--property=MemoryHigh={}", l.high));
         run.arg(format!("--property=MemoryMax={}", l.max));

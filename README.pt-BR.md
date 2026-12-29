@@ -217,6 +217,7 @@ Um `bind()` em porta fixa num endereço fora do loopback é recusado no kernel (
 - **Runtimes verificados antes de executar:** a detecção *executa* cada candidato para ler a versão, então só aceita binário do root em diretório não-gravável — árvores de runtime costumam ficar com o dono de quem as descompactou
 - **Isolamento entre apps da mesma conta:** com o isolamento ligado, cada app roda sem enxergar arquivos, processos ou sockets dos vizinhos
 - **Sockets de serviço no sandbox:** o app isolado só alcança os permitidos (bancos de dados, o Redis da conta), nunca um atendido por root. Eles acompanham o serviço: depois de um reinício, o app reconecta sem precisar ser reiniciado
+- **Contenção:** cada app tem até 512 processos e threads (2048 por conta), roda sem as chamadas de sistema que um app web não usa (`mount`, `ptrace`, namespaces, módulos do kernel, `bpf`…) e, isolado, sem o IPC System V da conta
 - **Bloqueio de portas de rede:** `bind()` em porta fixa fora do loopback é recusado no kernel (BPF de cgroup); uma varredura periódica derruba o app que ainda assim exponha porta TCP alcançável de fora — loopback continua permitido
 - **ACL no socket:** `setfacl` com fallback para `chmod` para o usuário web
 - **Validação de path traversal:** nomes de apps e `entry`/`host` são validados contra `..`, `/` e bytes nulos

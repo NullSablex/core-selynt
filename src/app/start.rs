@@ -417,9 +417,17 @@ fn spawn_app(
 
     // `setsid` makes the child a new session leader so signals delivered to
     // the parent (or the controlling terminal) don't leak into the child tree.
+    // Without the sandbox, the filter goes in here and is inherited across
+    // `systemd-run`, which needs none of the calls it refuses. Inside the
+    // sandbox it cannot: bubblewrap mounts and creates namespaces, so it gets
+    // the filter to apply itself, last, right before the app.
+    let filter = (!isolated).then(crate::limits::seccomp::program);
     unsafe {
-        cmd.pre_exec(|| {
+        cmd.pre_exec(move || {
             nix::unistd::setsid().map_err(|e| std::io::Error::other(e.to_string()))?;
+            if let Some(f) = &filter {
+                crate::limits::seccomp::install(f)?;
+            }
             Ok(())
         });
     }
@@ -504,7 +512,11 @@ fn wrap_in_scope(
         // Keep the app alive when systemd stops the unit that spawned it.
         // (`--scope` only accepts a subset of unit properties; NoNewPrivileges
         // is not among them — the drop below is handled by --uid/--gid.)
-        .arg("--property=KillMode=process");
+        .arg("--property=KillMode=process")
+        .arg(format!(
+            "--property=TasksMax={}",
+            crate::limits::usage::APP_TASKS_MAX
+        ));
 
     // MemoryMin is what the app is guaranteed against reclaim; MemoryHigh
     // throttles it first, giving it a chance to give memory back; MemoryMax is

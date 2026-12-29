@@ -132,10 +132,14 @@ pub fn wrap_command_with(
         // Hides the host's processes: without this the command sees the whole
         // machine's list, other accounts' command lines included.
         .arg("--unshare-pid")
+        // System V shared memory and queues are not files: without this an
+        // app reaches those of every process of the account.
+        .arg("--unshare-ipc")
         // The job is a child of the process that launched it and must not
         // outlive it, unlike the application, which is detached on purpose.
         .arg("--die-with-parent");
 
+    add_seccomp(&mut run);
     run.arg(cmd.get_program());
     for a in cmd.get_args() {
         run.arg(a);
@@ -187,21 +191,31 @@ fn group_name(gid: u32) -> Option<String> {
     })
 }
 
+/// The system-call filter, applied by bwrap after it builds the sandbox and
+/// right before the program — see [`super::seccomp`].
+fn add_seccomp(run: &mut Command) {
+    if !bind_fd(run, &super::seccomp::program(), "--seccomp", None) {
+        crate::sys::output::system_error("seccomp_failed", "could not hand the filter to bwrap");
+    }
+}
+
 /// Hands a text to bwrap through a pipe, as a read-only file at the destination.
 ///
 /// The content fits in the pipe buffer (a few lines), so it is written before
 /// the process is born. The read end stays open and inheritable: bwrap reads
 /// it by number; it dies with this process, which is short-lived.
 fn bind_data(run: &mut Command, data: &str, dest: &str) -> bool {
+    bind_fd(run, data.as_bytes(), "--ro-bind-data", Some(dest))
+}
+
+/// Writes `data` into a pipe and passes its read end to bwrap as `flag <fd>`.
+fn bind_fd(run: &mut Command, data: &[u8], flag: &str, dest: Option<&str>) -> bool {
     use std::io::Write as _;
     use std::os::fd::IntoRawFd;
     let Ok((readable, writable)) = nix::unistd::pipe() else {
         return false;
     };
-    if std::fs::File::from(writable)
-        .write_all(data.as_bytes())
-        .is_err()
-    {
+    if std::fs::File::from(writable).write_all(data).is_err() {
         return false;
     }
     let flags = nix::fcntl::FdFlag::empty();
@@ -209,7 +223,10 @@ fn bind_data(run: &mut Command, data: &str, dest: &str) -> bool {
         return false;
     }
     let fd = readable.into_raw_fd();
-    run.arg("--ro-bind-data").arg(fd.to_string()).arg(dest);
+    run.arg(flag).arg(fd.to_string());
+    if let Some(d) = dest {
+        run.arg(d);
+    }
     true
 }
 
@@ -256,13 +273,17 @@ fn wrap_with(
         // A private /tmp keeps one app's temporary files away from the others.
         .arg("--tmpfs")
         .arg("/tmp")
-        .arg("--unshare-pid");
+        .arg("--unshare-pid")
+        // System V shared memory and queues are not files: without this an
+        // app reaches those of every process of the account.
+        .arg("--unshare-ipc");
     run.args(super::sockets::bwrap_args(sockets));
     // Deliberately no `--die-with-parent`: the app is detached with `setsid`
     // and outlives whatever started it, so tying it to its immediate parent
     // kills it the moment the spawn returns. The systemd scope is what bounds
     // its lifetime.
 
+    add_seccomp(&mut run);
     run.arg(cmd.get_program());
     for a in cmd.get_args() {
         run.arg(a);

@@ -9,6 +9,21 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ### Security
 
+**Contenção do app: limite de processos, IPC isolado e filtro de chamadas**
+- Sem limite de processos, um fork bomb num app enchia a tabela do sistema e
+  derrubava o servidor inteiro. Cada app e cada comando passam a ter
+  `TasksMax=512`, e a conta toda `TasksMax=2048`
+- O app isolado enxergava a memória compartilhada e as filas System V de toda
+  a conta, que não passam por arquivo. O sandbox ganha `--unshare-ipc`
+- As chamadas de sistema que um app web não usa e que abrem caminho para
+  exploits do kernel passam a ser recusadas com `EPERM`: `mount`, `ptrace`,
+  `unshare`/`setns` e namespaces no `clone`, módulos do kernel, `bpf`,
+  `keyctl`, `perf_event_open`, `userfaultfd` e outras. `clone3` e `io_uring`
+  respondem `ENOSYS`, e a biblioteca C cai na alternativa. Vale para apps com
+  e sem isolamento e para os comandos npm e do binário
+- App que dependa de criar namespaces, como o Chromium do Puppeteer com
+  sandbox próprio, precisa rodar com `--no-sandbox`
+
 **Quebra de linha num valor reescrevia o `.app`**
 - O `.app` (do root, `chave=valor` por linha) diz o que executar e era
   gravado pelo lado root com os valores do `add` como chegavam; a validação só
