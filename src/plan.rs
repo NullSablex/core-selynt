@@ -106,7 +106,7 @@ pub fn plan(command: Commands, ctx: &Ctx<'_>) -> Deferred {
         } => {
             // Resolved here, as root: knowing who serves each socket requires
             // reading other users' processes in `/proc`.
-            let sockets = limits::sockets::for_account(&state_dir, &username, uid);
+            let sockets = limits::sockets::for_account(&state_dir, &username, uid, gid);
             let (sd, d) = (state_dir, dbg);
             Box::new(move || {
                 app::job::cmd_job_exec(

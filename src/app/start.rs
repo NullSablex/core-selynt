@@ -194,10 +194,11 @@ pub fn cmd_start(
             None,
             crate::sys::state::account_is_isolated(state_dir),
             // Root already dropped: only what the account sees on its own (see `for_account`).
-            &crate::limits::sockets::for_account(
+            &reach_for(
                 state_dir,
                 username,
                 nix::unistd::getuid().as_raw(),
+                nix::unistd::getgid().as_raw(),
             ),
         )
     });
@@ -226,6 +227,20 @@ pub fn cmd_start(
     // Up: the previous failure, if any, no longer says anything about the app.
     crate::sys::state::clear_failure(state_dir, name);
     success(with_debug(json!({ "pid": pid }), dbg))
+}
+
+/// The sockets the app will reach. Only a sandboxed app needs them handed over.
+fn reach_for(
+    state_dir: &Path,
+    username: &str,
+    uid: u32,
+    gid: u32,
+) -> crate::limits::sockets::Reach {
+    if crate::sys::state::account_is_isolated(state_dir) {
+        crate::limits::sockets::for_account(state_dir, username, uid, gid)
+    } else {
+        crate::limits::sockets::Reach::default()
+    }
 }
 
 /// Spawns an app into its own systemd scope. Must be called as root, before
@@ -262,7 +277,7 @@ pub fn spawn_into_scope(
         Some((username, uid, gid)),
         limits,
         crate::sys::state::account_is_isolated(state_dir),
-        &crate::limits::sockets::for_account(state_dir, username, uid),
+        &reach_for(state_dir, username, uid, gid),
     ))
 }
 
@@ -318,7 +333,7 @@ fn apply_sandbox(
     isolated: bool,
     cwd: &Path,
     socket_path: &Path,
-    sockets: &[crate::limits::sockets::Granted],
+    sockets: &crate::limits::sockets::Reach,
 ) -> Command {
     if !isolated {
         return cmd;
@@ -342,7 +357,7 @@ fn spawn_app(
     scope: Option<(&str, u32, u32)>,
     limits: Option<crate::limits::policy::AppLimits>,
     isolated: bool,
-    sockets: &[crate::limits::sockets::Granted],
+    sockets: &crate::limits::sockets::Reach,
 ) -> u32 {
     let cwd_path = PathBuf::from(&meta.cwd);
     let (stdout_file, stderr_file) = open_log_files(&cwd_path, name);

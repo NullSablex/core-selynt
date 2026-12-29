@@ -81,7 +81,7 @@ pub fn wrap(
     cmd: &Command,
     app_dir: &Path,
     socket_dir: &Path,
-    sockets: &[super::sockets::Granted],
+    sockets: &super::sockets::Reach,
 ) -> Command {
     let Some(bwrap) = bwrap_path() else {
         crate::sys::output::system_error("sandbox_unavailable", unavailable_reason());
@@ -98,7 +98,7 @@ pub fn wrap(
 /// This is what makes running third-party code from the panel acceptable — a
 /// `postinstall` here cannot read the neighbour app's `.env`, because the
 /// neighbour is not in the mount namespace at all.
-pub fn wrap_command(cmd: &Command, app_dir: &Path, sockets: &[super::sockets::Granted]) -> Command {
+pub fn wrap_command(cmd: &Command, app_dir: &Path, sockets: &super::sockets::Reach) -> Command {
     let Some(bwrap) = bwrap_path() else {
         crate::sys::output::system_error("sandbox_unavailable", unavailable_reason());
     };
@@ -111,7 +111,7 @@ pub fn wrap_command_with(
     bwrap: &str,
     cmd: &Command,
     app_dir: &Path,
-    sockets: &[super::sockets::Granted],
+    sockets: &super::sockets::Reach,
 ) -> Command {
     let mut run = Command::new(bwrap);
     for p in SYSTEM_PATHS {
@@ -235,7 +235,7 @@ fn wrap_with(
     cmd: &Command,
     app_dir: &Path,
     socket_dir: &Path,
-    sockets: &[super::sockets::Granted],
+    sockets: &super::sockets::Reach,
 ) -> Command {
     let mut run = Command::new(bwrap);
 
@@ -298,7 +298,13 @@ mod tests {
         let mut inner = Command::new("/usr/local/bin/node");
         inner.arg("--import").arg("/x/loader.js").arg("/app/i.js");
 
-        let wrapped = wrap_with(BWRAP, &inner, Path::new("/app"), Path::new("/sock"), &[]);
+        let wrapped = wrap_with(
+            BWRAP,
+            &inner,
+            Path::new("/app"),
+            Path::new("/sock"),
+            &crate::limits::sockets::Reach::default(),
+        );
         let args: Vec<String> = wrapped
             .get_args()
             .map(|a| a.to_string_lossy().to_string())
@@ -315,7 +321,13 @@ mod tests {
         let mut inner = Command::new("/bin/true");
         inner.env("SELYNT_SOCKET", "/sock/app.sock");
 
-        let wrapped = wrap_with(BWRAP, &inner, Path::new("/app"), Path::new("/sock"), &[]);
+        let wrapped = wrap_with(
+            BWRAP,
+            &inner,
+            Path::new("/app"),
+            Path::new("/sock"),
+            &crate::limits::sockets::Reach::default(),
+        );
         let found = wrapped
             .get_envs()
             .any(|(k, v)| k == "SELYNT_SOCKET" && v == Some("/sock/app.sock".as_ref()));
@@ -331,7 +343,7 @@ mod tests {
             &Command::new("/bin/true"),
             Path::new("/home/bob/apps/api"),
             Path::new("/state/bob/.sockets/api"),
-            &[],
+            &crate::limits::sockets::Reach::default(),
         );
         let args: Vec<String> = wrapped
             .get_args()

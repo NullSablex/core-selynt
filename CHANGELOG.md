@@ -395,9 +395,18 @@ com o modo anterior, para a interface poder avisar quais precisam reiniciar.
 - O sandbox monta `/usr` inteiro, e com ele vinham `/usr/local/directadmin` e
   `/usr/local/lsws*`, com o socket interno do DA e o `cgid` do LiteSpeed: o
   app isolado se conectava a eles, por fora da recusa fixa de sockets
-- Todo socket em escuta sob um caminho de sistema montado que não seja
-  permitido passa a ser coberto com `/dev/null`, e o `connect()` é recusado.
-  A lista vem do `/proc/net/unix`, então vale também para os jobs npm
+- Os diretórios desses serviços passam a aparecer vazios no sandbox, só com a
+  `lib/` do plugin. Cobrir só o socket não bastava: a cobertura fica presa ao
+  arquivo e cai quando o serviço reinicia e o recria
+- Qualquer outro socket em escuta sob um caminho de sistema montado, que não
+  seja permitido, é coberto com `/dev/null`, e o `connect()` é recusado. Vale
+  também para os jobs npm
+
+**Um app podia mascarar quem atende um socket**
+- `/proc/net/unix` traz o caminho como cada processo o vê: um app que abrisse,
+  dentro do sandbox, um socket com o caminho de um serviço do sistema aparecia
+  no lugar dele, e a checagem de "atendido por root" lia o uid do app. Com o
+  mesmo caminho repetido, passa a valer o menor uid
 
 **App isolado não alcançava os sockets de serviço, como o do banco de dados**
 - O sandbox só montava `/usr`, `/bin`, `/sbin`, `/lib*` e `/etc`, então
@@ -421,10 +430,20 @@ com o modo anterior, para a interface poder avisar quais precisam reiniciar.
 - Novos comandos `admin sockets` (todos os sockets do servidor, classificados,
   com o motivo de cada recusa), `socket-allow`, `socket-deny` e
   `socket-reset`. Só o admin do servidor; revendedor não
-- O diretório do socket é montado quando fica em `/run` e não guarda outro
-  socket não permitido, para sobreviver ao serviço reiniciar; fora disso, só o
-  arquivo, para nunca expor o datadir. Socket montado como arquivo some quando
-  o serviço o recria: o app precisa ser reiniciado depois
+- O app acompanha o serviço: se o banco reinicia, ou só sobe depois do app, o
+  socket volta a funcionar em segundos, sem reiniciar o app. Montar o arquivo
+  o prenderia ao socket antigo, então o sandbox recebe um diretório por conta
+  (`/run/selynt-sockets/<uid>`), onde o root mantém montado o socket atual; o
+  `sync-proxy`, que já roda a cada 5s, o atualiza. Quem atende o socket é
+  conferido de novo a cada troca, e `socket-deny` passa a valer também para os
+  apps no ar
+- O app precisa tentar de novo: a conexão feita enquanto o serviço está fora
+  continua falhando
+
+**App que dependia do banco ficava fora do ar após reiniciar o servidor**
+- A recuperação dos apps não esperava o banco e tentava cada app uma vez só. O
+  serviço passa a vir depois do MySQL/MariaDB, PostgreSQL e Redis, e o app que
+  não subir é tentado de novo após 10, 30 e 60 segundos
 
 **App rápido era dado como travado ao iniciar**
 - O app é lançado no prelúdio root, e o start segue depois, em outro passo.

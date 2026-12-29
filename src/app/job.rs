@@ -115,7 +115,7 @@ fn build_command(
     script: &str,
     args: &[String],
     ignore_scripts: bool,
-    sockets: &[crate::limits::sockets::Granted],
+    sockets: &crate::limits::sockets::Reach,
 ) -> Command {
     let inner = build_inner(meta, kind, script, args, ignore_scripts);
     let cwd = PathBuf::from(&meta.cwd);
@@ -567,7 +567,7 @@ pub fn cmd_job_exec(
     args_raw: &str,
     uid: u32,
     gid: u32,
-    sockets: &[crate::limits::sockets::Granted],
+    sockets: &crate::limits::sockets::Reach,
     dbg: Option<&Value>,
 ) -> ! {
     let expected = format!("0::{}", job_cgroup(username, app));
@@ -1086,7 +1086,7 @@ mod tests {
             "/opt/bwrap",
             &inner,
             std::path::Path::new("/home/bob/apps/api"),
-            &[],
+            &crate::limits::sockets::Reach::default(),
         );
         let a = args_of(&c);
         assert!(

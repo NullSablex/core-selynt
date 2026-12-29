@@ -9,4 +9,5 @@ pub mod netguard;
 pub mod policy;
 pub mod sandbox;
 pub mod sockets;
+pub mod sockhub;
 pub mod usage;
