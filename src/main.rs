@@ -121,6 +121,13 @@ enum Commands {
         entry: String,
     },
 
+    /// Sends one line to a running app's standard input (its console).
+    Console {
+        name: String,
+        /// The line, without its newline. The app decides what it means.
+        line: String,
+    },
+
     /// Prints the last lines of an app's log.
     Logs {
         name: String,

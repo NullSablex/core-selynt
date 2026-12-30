@@ -17,7 +17,7 @@ use crate::sys::proc::{
 use crate::sys::state::{AppMeta, PLUGIN_PATH, load_app_meta, socket_path_for};
 use crate::webserver::acl::apply_acl;
 
-use super::logs::rotate_log_if_needed;
+use super::logs::archive_previous;
 use super::{get_status, signal_sync, to_nix_pid, validate_safe_component, with_debug};
 use crate::runtime::node::{NODE_MIN_MAJOR, NODE_MIN_MINOR, get_node_version_raw, node_version_ok};
 
@@ -189,10 +189,10 @@ pub fn cmd_start(
         spawn_app(
             &meta,
             name,
+            state_dir,
             &socket_path,
             None,
             None,
-            crate::sys::state::account_is_isolated(state_dir),
             // Root already dropped: only what the account sees on its own (see `for_account`).
             &reach_for(
                 state_dir,
@@ -273,24 +273,40 @@ pub fn spawn_into_scope(
     Some(spawn_app(
         meta,
         name,
+        state_dir,
         &socket_path,
         Some((username, uid, gid)),
         limits,
-        crate::sys::state::account_is_isolated(state_dir),
         &reach_for(state_dir, username, uid, gid),
     ))
 }
 
 /// Opens an app's log files, truncating them first.
 ///
-/// Each run starts empty: the panel shows what the app is saying *now*, and
-/// keeping the previous run's output made fixed errors look current.
-fn open_log_files(cwd: &Path, name: &str) -> (std::fs::File, std::fs::File) {
+/// Each run starts empty: the panel shows what the app is saying *now*. The
+/// previous run's output is kept beside it, under its date (`archive_previous`).
+fn open_log_files(
+    cwd: &Path,
+    name: &str,
+    (uid, gid): (u32, u32),
+) -> (std::fs::File, std::fs::File) {
     // Still running as root, in an account folder: nothing here follows symlinks.
     let open = |path: &Path, which: &str| {
-        rotate_log_if_needed(path);
+        archive_previous(path);
         match crate::sys::fs::open_log_nofollow(path, true) {
-            Ok(f) => f,
+            // A fresh file is born root's when this runs as root: hand it to
+            // the account, whose log it is.
+            Ok(f) => {
+                use std::os::fd::AsRawFd;
+                // SAFETY: the descriptor is valid while `f` lives.
+                if unsafe { libc::fchown(f.as_raw_fd(), uid, gid) } != 0 {
+                    system_error(
+                        "log_open_failed",
+                        &format!("{which} log: chown: {}", std::io::Error::last_os_error()),
+                    );
+                }
+                f
+            }
             Err(e) => system_error("log_open_failed", &format!("{which} log: {e:#}")),
         }
     };
@@ -353,14 +369,14 @@ fn apply_sandbox(
 fn spawn_app(
     meta: &AppMeta,
     name: &str,
+    state_dir: &Path,
     socket_path: &Path,
     scope: Option<(&str, u32, u32)>,
     limits: Option<crate::limits::policy::AppLimits>,
-    isolated: bool,
     sockets: &crate::limits::sockets::Reach,
 ) -> u32 {
+    let isolated = crate::sys::state::account_is_isolated(state_dir);
     let cwd_path = PathBuf::from(&meta.cwd);
-    let (stdout_file, stderr_file) = open_log_files(&cwd_path, name);
 
     let entry_path = cwd_path.join(&meta.entry);
     let socket_str = socket_path.to_string_lossy().to_string();
@@ -374,6 +390,7 @@ fn spawn_app(
         },
         |(_, u, g)| (u, g),
     );
+    let (stdout_file, stderr_file) = open_log_files(&cwd_path, name, account);
     let panel_vars = [
         ("SELYNT_SOCKET", socket_str.as_str()),
         ("SELYNT_HOST", meta.host.as_str()),
@@ -410,7 +427,12 @@ fn spawn_app(
 
     // Applied after wrapping: these are not readable back off a Command, so
     // they have to land on whichever one is actually spawned.
-    cmd.stdin(std::process::Stdio::null());
+    // The console: a FIFO the panel writes lines to (see `console`). Without
+    // one the app still starts, reading nothing.
+    match super::console::open_for_app(state_dir, name, account.0, account.1) {
+        Some(f) => cmd.stdin(f),
+        None => cmd.stdin(std::process::Stdio::null()),
+    };
     cmd.stdout(stdout_file);
     cmd.stderr(stderr_file);
     cmd.current_dir(&meta.cwd);

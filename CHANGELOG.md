@@ -189,6 +189,18 @@ correção.
 
 ### Added
 
+**Console: linhas para a entrada padrão do app**
+- O comando novo `console <app> -- <linha>` escreve uma linha na entrada
+  padrão do app em execução; a resposta sai no log, como o resto da saída. O
+  que a linha significa é com o app: o core só recusa o que não cabe numa
+  linha (quebra de linha, `\r`, NUL ou mais de 1024 bytes)
+- A entrada do app passa a ser um FIFO em `.run/<app>.console`, da conta e
+  com modo 0600, criado a cada início sem seguir link. O app o mantém aberto
+  para leitura e escrita, então não recebe fim de arquivo quando quem
+  escreveu fecha: muito programa encerra ao ler EOF da entrada
+- Vale para binários e Node, com e sem isolamento. App já em execução ganha o
+  console no próximo início; até lá, `console_unavailable`
+
 **Argumentos para a aplicação**
 - `add --arg` (repetível) e o comando novo `set-args <app> [--arg …]`: a
   aplicação recebe os argumentos depois do arquivo de entrada, na ordem. Para
@@ -394,6 +406,16 @@ com o modo anterior, para a interface poder avisar quais precisam reiniciar.
 ---
 
 ### Fixed
+
+**Log sobrescrito a cada início e escondido com o app parado**
+- Cada início truncava o log, e a saída da execução anterior se perdia. Ela
+  passa a ser guardada ao lado, pela data (`<app>.out.<AAAAmmdd-HHMMSS>.log`),
+  as últimas 7 de cada fluxo; arquivo acima de 50 MB é cortado nas últimas
+  linhas antes de ser guardado
+- `logs` respondia vazio sempre que o app não estava rodando, justo quando a
+  saída diz por que ele parou. Passa a devolver a última execução, com
+  `running` para o painel marcar as linhas como passadas
+- O log novo nascia do root quando o arquivo não existia; passa a ser da conta
 
 **`${VAR}` no `.env` chegava ao app ao pé da letra**
 - `API_SOCKET=${SELYNT_SOCKET}` dava ao app a string `${SELYNT_SOCKET}`, que

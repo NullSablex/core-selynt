@@ -66,6 +66,10 @@ pub fn plan(command: Commands, ctx: &Ctx<'_>) -> Deferred {
             let (sd, d) = (state_dir, dbg);
             Box::new(move || app::commands::cmd_status_isolated(&sd, d.as_ref()))
         }
+        Commands::Console { name, line } => {
+            let (sd, d) = (state_dir, dbg);
+            Box::new(move || app::console::cmd_console(&sd, &name, &line, d.as_ref()))
+        }
         Commands::Logs {
             name,
             lines,

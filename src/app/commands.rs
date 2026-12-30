@@ -535,6 +535,11 @@ pub fn cmd_remove(
         let logs_dir = cwd_path.join("logs");
         let _ = std::fs::remove_file(logs_dir.join(format!("{name}.out.log")));
         let _ = std::fs::remove_file(logs_dir.join(format!("{name}.err.log")));
+        for stem in [format!("{name}.out"), format!("{name}.err")] {
+            for f in super::logs::archives(&logs_dir, &stem) {
+                let _ = std::fs::remove_file(logs_dir.join(f));
+            }
+        }
     }
 
     signal_sync();
@@ -570,13 +575,10 @@ pub fn cmd_logs(
         user_error("app_not_found", &format!("app '{name}' not found"));
     };
 
-    // Logs are live output: a stopped app has nothing to say. Its file still
-    // holds the last run's lines, but showing those would present a finished
-    // run as if it were current.
+    // A stopped app still shows its last run: that is where the reason it
+    // stopped is. `running` lets the panel label those lines as past output.
     let (status, _, _) = get_status(state_dir, name);
-    if status != "RUNNING" {
-        success(with_debug(json!({ "lines": Vec::<String>::new() }), dbg));
-    }
+    let running = status == "RUNNING";
 
     let suffix = if use_stderr { "err" } else { "out" };
     let log_file = PathBuf::from(&meta.cwd)
@@ -591,7 +593,10 @@ pub fn cmd_logs(
         .iter()
         .map(|l| strip_ansi(l))
         .collect();
-    success(with_debug(json!({ "lines": log_lines }), dbg))
+    success(with_debug(
+        json!({ "lines": log_lines, "running": running }),
+        dbg,
+    ))
 }
 
 /// Lists the `scripts` entries of the app's `package.json`.

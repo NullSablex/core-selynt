@@ -1,7 +1,8 @@
 //! Reading and trimming an application's log files.
 //!
-//! Truncated at every start, so the panel shows what the app is saying now, and
-//! read from the end — a log can be far larger than the few lines the interface
+//! Each start begins a fresh log; the previous run's is kept beside it under
+//! its date (`<app>.out.<YYYYmmdd-HHMMSS>.log`), the last [`LOG_ARCHIVES`] of
+//! each stream. Read from the end — a log can be far larger than the few lines the interface
 //! asks for. Escape sequences are stripped: the output lands in HTML and the
 //! log is written by the customer's own process.
 
@@ -13,6 +14,8 @@ use crate::sys::fs::atomic_write;
 const LOG_TAIL_CHUNK: u64 = 8192;
 const LOG_ROTATE_MAX_BYTES: u64 = 50 * 1024 * 1024;
 const LOG_ROTATE_KEEP_LINES: usize = 5000;
+/// Past runs kept per stream.
+pub(super) const LOG_ARCHIVES: usize = 7;
 
 /// Removes ANSI escape sequences (CSI/OSC and the shorter two-byte forms) from
 /// `s`, leaving the plain text.
@@ -104,21 +107,134 @@ pub(super) fn read_tail(path: &Path, n: usize) -> Vec<String> {
     lines[start..].to_vec()
 }
 
-/// Truncates a log file to the last `LOG_ROTATE_KEEP_LINES` lines when it
-/// grows past `LOG_ROTATE_MAX_BYTES`.
-pub(super) fn rotate_log_if_needed(path: &Path) {
-    // Regular files only: a link in place of the log would make the root side
-    // read the target and copy its contents into the account's log.
-    let size = std::fs::symlink_metadata(path)
+/// Moves the previous run's log aside under its date, and prunes the oldest.
+///
+/// Runs as root in the account's folder: only a regular file is moved (a link
+/// is left alone, never followed), and pruning unlinks names, never targets.
+/// One past the size cap is cut to its last lines first, so a runaway log does
+/// not get kept seven times.
+pub(super) fn archive_previous(path: &Path) {
+    let Some(meta) = std::fs::symlink_metadata(path)
         .ok()
-        .filter(|m| m.file_type().is_file())
-        .map_or(0, |m| m.len());
-    if size <= LOG_ROTATE_MAX_BYTES {
+        .filter(|m| m.file_type().is_file() && m.len() > 0)
+    else {
+        return;
+    };
+    if meta.len() > LOG_ROTATE_MAX_BYTES {
+        let content = read_tail(path, LOG_ROTATE_KEEP_LINES).join("\n") + "\n";
+        let _ = atomic_write(path, content.as_bytes());
+    }
+    let (Some(dir), Some(stem)) = (path.parent(), archive_stem(path)) else {
+        return;
+    };
+    let when = meta.modified().map_or_else(|_| stamp(now()), stamp);
+    let mut target = dir.join(format!("{stem}.{when}.log"));
+    let mut n = 1;
+    while target.exists() {
+        target = dir.join(format!("{stem}.{when}-{n}.log"));
+        n += 1;
+    }
+    if std::fs::rename(path, &target).is_err() {
         return;
     }
-    crate::sys::output::debug(format!("rotating log {} ({size} bytes)", path.display()));
+    let mut old = archives(dir, &stem);
+    if old.len() > LOG_ARCHIVES {
+        old.sort();
+        for f in &old[..old.len() - LOG_ARCHIVES] {
+            let _ = std::fs::remove_file(dir.join(f));
+        }
+    }
+}
 
-    let lines = read_tail(path, LOG_ROTATE_KEEP_LINES);
-    let content = lines.join("\n") + "\n";
-    let _ = atomic_write(path, content.as_bytes());
+/// `logs/app.out.log` → `app.out`.
+fn archive_stem(path: &Path) -> Option<String> {
+    path.file_name()?
+        .to_str()?
+        .strip_suffix(".log")
+        .map(str::to_string)
+}
+
+/// Names of the dated archives of `stem` in `dir`, unsorted.
+pub(super) fn archives(dir: &Path, stem: &str) -> Vec<String> {
+    let prefix = format!("{stem}.");
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| {
+            n.strip_prefix(&prefix)
+                .and_then(|r| r.strip_suffix(".log"))
+                .is_some_and(|d| {
+                    d.len() >= 15
+                        && d.as_bytes()[..8].iter().all(u8::is_ascii_digit)
+                        && d.as_bytes()[8] == b'-'
+                })
+        })
+        .collect()
+}
+
+fn now() -> std::time::SystemTime {
+    std::time::SystemTime::now()
+}
+
+/// `YYYYmmdd-HHMMSS` in local time, so it matches the clock the user sees.
+fn stamp(t: std::time::SystemTime) -> String {
+    let secs = t
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+        .try_into()
+        .unwrap_or_default();
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    // SAFETY: both pointers are valid for the call.
+    if unsafe { libc::localtime_r(&secs, &mut tm) }.is_null() {
+        return format!("{secs}");
+    }
+    format!(
+        "{:04}{:02}{:02}-{:02}{:02}{:02}",
+        tm.tm_year + 1900,
+        tm.tm_mon + 1,
+        tm.tm_mday,
+        tm.tm_hour,
+        tm.tm_min,
+        tm.tm_sec
+    )
+}
+
+#[cfg(test)]
+mod archive_tests {
+    use super::*;
+
+    #[test]
+    fn keeps_dated_archives_and_prunes() {
+        let dir = std::env::temp_dir().join(format!("selynt-logs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("a.out.log");
+        // Old archives, plus names that must never be touched.
+        for i in 0..LOG_ARCHIVES {
+            std::fs::write(dir.join(format!("a.out.2020010{}-000000.log", i + 1)), "x").unwrap();
+        }
+        std::fs::write(dir.join("a.err.log"), "keep").unwrap();
+        std::fs::write(dir.join("a.out.notes.log"), "keep").unwrap();
+
+        archive_previous(&log); // missing: nothing happens
+        std::fs::write(&log, "").unwrap();
+        archive_previous(&log); // empty: not archived
+        assert!(log.exists());
+
+        std::fs::write(&log, "last run\n").unwrap();
+        archive_previous(&log);
+        assert!(!log.exists());
+        let mut kept = archives(&dir, "a.out");
+        kept.sort();
+        assert_eq!(kept.len(), LOG_ARCHIVES);
+        assert!(!kept.contains(&"a.out.20200101-000000.log".to_string()));
+        let newest = kept.last().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.join(newest)).unwrap(),
+            "last run\n"
+        );
+        assert!(dir.join("a.err.log").exists() && dir.join("a.out.notes.log").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
