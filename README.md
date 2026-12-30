@@ -224,7 +224,7 @@ A `bind()` to a fixed port on a non-loopback address is refused in the kernel (`
 - **Socket ACL:** `setfacl` with a `chmod` fallback for the web user
 - **Path traversal validation:** app names and `entry`/`host` are validated against `..`, `/` and null bytes
 - **Atomic creation:** `.app` files use `create_new` to avoid a TOCTOU race
-- **Log rotation:** each start keeps the previous run under its date (`<app>.out.<YYYYmmdd-HHMMSS>.log`), the last 7 per stream; one over 50 MB is first cut to its last 5,000 lines
+- **Log rotation:** each start keeps the previous run under its date (`<app>.out.<YYYYmmdd-HHMMSS>.log`), the last 7 per stream; one over 50 MB is first cut to its last 5,000 lines; a running app's log is cut and archived past 10 MB
 
 ---
 

@@ -7,13 +7,15 @@
 //! log is written by the customer's own process.
 
 use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::sys::fs::atomic_write;
 
 const LOG_TAIL_CHUNK: u64 = 8192;
 const LOG_ROTATE_MAX_BYTES: u64 = 50 * 1024 * 1024;
 const LOG_ROTATE_KEEP_LINES: usize = 5000;
+/// Size at which a running app's log is cut and archived by the sweep.
+pub const LOG_LIVE_MAX_BYTES: u64 = 10 * 1024 * 1024;
 /// Past runs kept per stream.
 pub(super) const LOG_ARCHIVES: usize = 7;
 
@@ -137,12 +139,128 @@ pub(super) fn archive_previous(path: &Path) {
     if std::fs::rename(path, &target).is_err() {
         return;
     }
-    let mut old = archives(dir, &stem);
+    prune(dir, &stem);
+}
+
+/// Cuts every running app's log past [`LOG_LIVE_MAX_BYTES`], keeping the cut
+/// part as a dated archive. Called by the periodic sweep, as root.
+///
+/// The app writes with `O_APPEND`, so the file is copied and then truncated in
+/// place: the app's descriptor keeps pointing at it and carries on from the
+/// start. A line written between the copy and the truncation is lost — the
+/// price of not touching the app.
+///
+/// The work itself runs in a child that is the account (its uid, its gid, no
+/// supplementary groups): the folder is the account's, and a link in it must
+/// never lead root to create or truncate a file elsewhere. Root only looks at
+/// sizes first, so an account with nothing to cut costs no process.
+pub fn rotate_oversized() -> usize {
+    let mut cut = 0;
+    for (state_dir, username) in crate::sys::state::list_accounts() {
+        let Some((uid, gid)) = crate::sys::auth::lookup_user_ids(&username) else {
+            continue;
+        };
+        let logs: Vec<PathBuf> = crate::sys::state::list_app_names(&state_dir)
+            .iter()
+            .filter_map(|n| {
+                let meta = crate::sys::state::load_app_meta(&state_dir, n).ok()?;
+                Some([
+                    ("out", meta.cwd.clone(), n.clone()),
+                    ("err", meta.cwd, n.clone()),
+                ])
+            })
+            .flatten()
+            .map(|(k, cwd, n)| Path::new(&cwd).join("logs").join(format!("{n}.{k}.log")))
+            .filter(|p| oversized(p))
+            .collect();
+        if !logs.is_empty() && as_account(uid, gid, || logs.iter().for_each(cut_live)) {
+            cut += logs.len();
+        }
+    }
+    cut
+}
+
+fn oversized(path: &Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .is_ok_and(|m| m.file_type().is_file() && m.len() > LOG_LIVE_MAX_BYTES)
+}
+
+/// Copies the live log to a dated archive and empties it, as the account.
+fn cut_live(path: &PathBuf) {
+    use std::os::unix::fs::OpenOptionsExt;
+    let open = |w: bool| {
+        std::fs::OpenOptions::new()
+            .read(!w)
+            .write(w)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+            .open(path)
+    };
+    let (Ok(mut src), Some(dir), Some(stem)) = (open(false), path.parent(), archive_stem(path))
+    else {
+        return;
+    };
+    if !src.metadata().is_ok_and(|m| m.file_type().is_file()) {
+        return;
+    }
+    let when = stamp(now());
+    let mut target = dir.join(format!("{stem}.{when}.log"));
+    let mut n = 1;
+    while std::fs::symlink_metadata(&target).is_ok() {
+        target = dir.join(format!("{stem}.{when}-{n}.log"));
+        n += 1;
+    }
+    let Ok(mut dst) = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o644)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(&target)
+    else {
+        return;
+    };
+    if std::io::copy(&mut src, &mut dst).is_err() {
+        let _ = std::fs::remove_file(&target);
+        return;
+    }
+    if let Ok(w) = open(true) {
+        let _ = w.set_len(0);
+    }
+    prune(dir, &stem);
+}
+
+/// Keeps the newest [`LOG_ARCHIVES`] archives of `stem`.
+fn prune(dir: &Path, stem: &str) {
+    let mut old = archives(dir, stem);
     if old.len() > LOG_ARCHIVES {
         old.sort();
         for f in &old[..old.len() - LOG_ARCHIVES] {
             let _ = std::fs::remove_file(dir.join(f));
         }
+    }
+}
+
+/// Runs `work` in a forked child that has become the account. True if the
+/// child got there and finished.
+fn as_account(uid: u32, gid: u32, work: impl FnOnce()) -> bool {
+    use nix::sys::wait::{WaitStatus, waitpid};
+    use nix::unistd::{ForkResult, Gid, Uid, fork, setgid, setgroups, setuid};
+    // SAFETY: the sweep is single-threaded, and the child only does plain file
+    // work before `_exit`.
+    match unsafe { fork() } {
+        Ok(ForkResult::Child) => {
+            let ok = setgroups(&[]).is_ok()
+                && setgid(Gid::from_raw(gid)).is_ok()
+                && setuid(Uid::from_raw(uid)).is_ok()
+                && nix::unistd::getuid().as_raw() == uid;
+            if ok {
+                work();
+            }
+            unsafe { libc::_exit(if ok { 0 } else { 1 }) }
+        }
+        Ok(ForkResult::Parent { child }) => {
+            matches!(waitpid(child, None), Ok(WaitStatus::Exited(_, 0)))
+        }
+        Err(_) => false,
     }
 }
 
@@ -204,6 +322,30 @@ fn stamp(t: std::time::SystemTime) -> String {
 #[cfg(test)]
 mod archive_tests {
     use super::*;
+
+    #[test]
+    fn live_cut_keeps_the_writer_appending() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("selynt-live-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("b.out.log");
+        let mut app = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log)
+            .unwrap();
+        app.write_all(b"before\n").unwrap();
+        cut_live(&log);
+        app.write_all(b"after\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "after\n");
+        let kept = archives(&dir, "b.out");
+        assert_eq!(kept.len(), 1);
+        assert_eq!(
+            std::fs::read_to_string(dir.join(&kept[0])).unwrap(),
+            "before\n"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn keeps_dated_archives_and_prunes() {

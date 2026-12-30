@@ -416,6 +416,11 @@ com o modo anterior, para a interface poder avisar quais precisam reiniciar.
   saída diz por que ele parou. Passa a devolver a última execução, com
   `running` para o painel marcar as linhas como passadas
 - O log novo nascia do root quando o arquivo não existia; passa a ser da conta
+- Um app que ficava dias no ar fazia o log crescer sem limite, porque o corte
+  só acontecia no início. A varredura de 5s (`sync-proxy`) passa a cortar o log
+  de um app em execução acima de 10 MB: copia para o arquivo datado e esvazia o
+  original, onde o app segue escrevendo. O trabalho roda num processo que é a
+  conta, sem root, porque a pasta é dela
 
 **`${VAR}` no `.env` chegava ao app ao pé da letra**
 - `API_SOCKET=${SELYNT_SOCKET}` dava ao app a string `${SELYNT_SOCKET}`, que

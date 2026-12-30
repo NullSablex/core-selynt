@@ -271,19 +271,21 @@ pub fn cmd_sync_proxy(dbg: Option<&Value>) -> ! {
     // On its own lock, and first: a web server that refuses to reload must not
     // leave the apps without their database.
     let sockets = crate::limits::sockhub::refresh_all();
+    // Same sweep, so a running app's log never grows without bound.
+    let logs_cut = crate::app::logs::rotate_oversized();
     sync().map_or_else(
         // Another run holds the lock and is about to write the same thing, or
         // the config could not be written at all. Neither is worth failing the
         // command that triggered it: the app is already up either way.
         || {
             success(with_debug(
-                json!({ "apps": 0, "skipped": true, "sockets": sockets }),
+                json!({ "apps": 0, "skipped": true, "sockets": sockets, "logs_cut": logs_cut }),
                 dbg,
             ))
         },
         |count| {
             success(with_debug(
-                json!({ "apps": count, "sockets": sockets }),
+                json!({ "apps": count, "sockets": sockets, "logs_cut": logs_cut }),
                 dbg,
             ))
         },

@@ -222,7 +222,7 @@ Um `bind()` em porta fixa num endereço fora do loopback é recusado no kernel (
 - **ACL no socket:** `setfacl` com fallback para `chmod` para o usuário web
 - **Validação de path traversal:** nomes de apps e `entry`/`host` são validados contra `..`, `/` e bytes nulos
 - **Criação atômica:** arquivos `.app` usam `create_new` para evitar race condition TOCTOU
-- **Rotação de logs:** cada início guarda a execução anterior pela data (`<app>.out.<AAAAmmdd-HHMMSS>.log`), as últimas 7 de cada fluxo; arquivo acima de 50 MB é cortado nas últimas 5.000 linhas antes
+- **Rotação de logs:** cada início guarda a execução anterior pela data (`<app>.out.<AAAAmmdd-HHMMSS>.log`), as últimas 7 de cada fluxo; arquivo acima de 50 MB é cortado nas últimas 5.000 linhas antes; o log de um app em execução é cortado e guardado ao passar de 10 MB
 
 ---
 
