@@ -20,7 +20,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
   `unshare`/`setns` e namespaces no `clone`, módulos do kernel, `bpf`,
   `keyctl`, `perf_event_open`, `userfaultfd` e outras. `clone3` e `io_uring`
   respondem `ENOSYS`, e a biblioteca C cai na alternativa. Vale para apps com
-  e sem isolamento e para os comandos npm e do binário
+  e sem isolamento e para os comandos npm
 - App que dependa de criar namespaces, como o Chromium do Puppeteer com
   sandbox próprio, precisa rodar com `--no-sandbox`
 

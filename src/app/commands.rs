@@ -617,7 +617,7 @@ pub fn cmd_scripts(state_dir: &Path, name: &str, dbg: Option<&Value>) -> ! {
     };
 
     if meta.app_type != "node" {
-        success(with_debug(binary_commands(&meta), dbg));
+        user_error("not_node", "only Node.js apps have package.json scripts");
     }
 
     let pkg = PathBuf::from(&meta.cwd).join("package.json");
@@ -672,34 +672,6 @@ pub fn cmd_scripts(state_dir: &Path, name: &str, dbg: Option<&Value>) -> ! {
         }),
         dbg,
     ));
-}
-
-/// What the run dialog offers a binary app: the commands it declares in
-/// `selynt.json` and whether the server lets it run them. Runs after the
-/// privilege drop, so the file is read as the account.
-fn binary_commands(meta: &crate::sys::state::AppMeta) -> Value {
-    let policy = crate::sys::state::binary_policy().to_json();
-    let (uid, gid) = (
-        nix::unistd::getuid().as_raw(),
-        nix::unistd::getgid().as_raw(),
-    );
-    match super::bincmd::load(Path::new(&meta.cwd), uid, gid) {
-        Ok(c) => json!({
-            "commands": c.into_iter().map(|(n, _)| n).collect::<Vec<_>>(),
-            "binary_policy": policy,
-        }),
-        Err(super::bincmd::Problem::Missing) => json!({
-            "commands": Vec::<String>::new(),
-            "reason": "no_manifest",
-            "binary_policy": policy,
-        }),
-        Err(super::bincmd::Problem::Invalid(m)) => json!({
-            "commands": Vec::<String>::new(),
-            "reason": "invalid_manifest",
-            "detail": m,
-            "binary_policy": policy,
-        }),
-    }
 }
 
 /// Whether a `package.json` script name is safe to hand to `npm run`.

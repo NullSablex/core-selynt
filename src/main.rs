@@ -275,14 +275,6 @@ enum AdminCommands {
         #[arg(long, action = clap::ArgAction::Set)]
         isolated: bool,
     },
-    /// Reports whether accounts may run their binary's commands.
-    BinaryPolicy,
-    /// Sets the binary-commands policy. Server administrator only. Independent
-    /// of the npm policy.
-    SaveBinaryPolicy {
-        #[arg(long, action = clap::ArgAction::Set)]
-        enabled: bool,
-    },
     /// Reports the server's npm policy.
     NpmPolicy,
     /// Sets the server's npm policy. Server administrator only — not resellers.
@@ -463,7 +455,6 @@ fn main() {
         cli.command,
         Commands::Admin {
             command: AdminCommands::SaveNpmPolicy { .. }
-                | AdminCommands::SaveBinaryPolicy { .. }
                 | AdminCommands::Sockets
                 | AdminCommands::SocketAllow { .. }
                 | AdminCommands::SocketDeny { .. }
