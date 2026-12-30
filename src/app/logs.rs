@@ -173,8 +173,14 @@ pub fn rotate_oversized() -> usize {
             .map(|(k, cwd, n)| Path::new(&cwd).join("logs").join(format!("{n}.{k}.log")))
             .filter(|p| oversized(p))
             .collect();
-        if !logs.is_empty() && as_account(uid, gid, || logs.iter().for_each(cut_live)) {
-            cut += logs.len();
+        if !logs.is_empty() {
+            // The child reports how many it actually cut: one it could not
+            // open as the account counts for nothing.
+            let done = || {
+                let n = logs.iter().filter(|p| cut_live(p)).count();
+                u8::try_from(n).unwrap_or(u8::MAX)
+            };
+            cut += usize::from(as_account(uid, gid, done).unwrap_or(0));
         }
     }
     cut
@@ -186,7 +192,8 @@ fn oversized(path: &Path) -> bool {
 }
 
 /// Copies the live log to a dated archive and empties it, as the account.
-fn cut_live(path: &PathBuf) {
+/// True if it did.
+fn cut_live(path: &PathBuf) -> bool {
     use std::os::unix::fs::OpenOptionsExt;
     let open = |w: bool| {
         std::fs::OpenOptions::new()
@@ -197,10 +204,10 @@ fn cut_live(path: &PathBuf) {
     };
     let (Ok(mut src), Some(dir), Some(stem)) = (open(false), path.parent(), archive_stem(path))
     else {
-        return;
+        return false;
     };
     if !src.metadata().is_ok_and(|m| m.file_type().is_file()) {
-        return;
+        return false;
     }
     let when = stamp(now());
     let mut target = dir.join(format!("{stem}.{when}.log"));
@@ -216,16 +223,15 @@ fn cut_live(path: &PathBuf) {
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(&target)
     else {
-        return;
+        return false;
     };
     if std::io::copy(&mut src, &mut dst).is_err() {
         let _ = std::fs::remove_file(&target);
-        return;
+        return false;
     }
-    if let Ok(w) = open(true) {
-        let _ = w.set_len(0);
-    }
+    let emptied = open(true).is_ok_and(|w| w.set_len(0).is_ok());
     prune(dir, &stem);
+    emptied
 }
 
 /// Keeps the newest [`LOG_ARCHIVES`] archives of `stem`.
@@ -239,9 +245,9 @@ fn prune(dir: &Path, stem: &str) {
     }
 }
 
-/// Runs `work` in a forked child that has become the account. True if the
-/// child got there and finished.
-fn as_account(uid: u32, gid: u32, work: impl FnOnce()) -> bool {
+/// Runs `work` in a forked child that has become the account, and returns
+/// what it reported through its exit code; `None` if it never got there.
+fn as_account(uid: u32, gid: u32, work: impl FnOnce() -> u8) -> Option<u8> {
     use nix::sys::wait::{WaitStatus, waitpid};
     use nix::unistd::{ForkResult, Gid, Uid, fork, setgid, setgroups, setuid};
     // SAFETY: the sweep is single-threaded, and the child only does plain file
@@ -252,15 +258,15 @@ fn as_account(uid: u32, gid: u32, work: impl FnOnce()) -> bool {
                 && setgid(Gid::from_raw(gid)).is_ok()
                 && setuid(Uid::from_raw(uid)).is_ok()
                 && nix::unistd::getuid().as_raw() == uid;
-            if ok {
-                work();
-            }
-            unsafe { libc::_exit(if ok { 0 } else { 1 }) }
+            // 255 is reserved for "could not become the account".
+            let code = if ok { i32::from(work().min(254)) } else { 255 };
+            unsafe { libc::_exit(code) }
         }
-        Ok(ForkResult::Parent { child }) => {
-            matches!(waitpid(child, None), Ok(WaitStatus::Exited(_, 0)))
-        }
-        Err(_) => false,
+        Ok(ForkResult::Parent { child }) => match waitpid(child, None) {
+            Ok(WaitStatus::Exited(_, c)) if (0..255).contains(&c) => u8::try_from(c).ok(),
+            _ => None,
+        },
+        Err(_) => None,
     }
 }
 
@@ -335,7 +341,7 @@ mod archive_tests {
             .open(&log)
             .unwrap();
         app.write_all(b"before\n").unwrap();
-        cut_live(&log);
+        assert!(cut_live(&log));
         app.write_all(b"after\n").unwrap();
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "after\n");
         let kept = archives(&dir, "b.out");
