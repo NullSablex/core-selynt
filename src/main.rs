@@ -121,6 +121,13 @@ enum Commands {
         entry: String,
     },
 
+    /// Sends one line to a running app's standard input (its console).
+    Console {
+        name: String,
+        /// The line, without its newline. The app decides what it means.
+        line: String,
+    },
+
     /// Prints the last lines of an app's log.
     Logs {
         name: String,
@@ -267,14 +274,6 @@ enum AdminCommands {
         /// `true` makes isolation the default for new accounts.
         #[arg(long, action = clap::ArgAction::Set)]
         isolated: bool,
-    },
-    /// Reports whether accounts may run their binary's commands.
-    BinaryPolicy,
-    /// Sets the binary-commands policy. Server administrator only. Independent
-    /// of the npm policy.
-    SaveBinaryPolicy {
-        #[arg(long, action = clap::ArgAction::Set)]
-        enabled: bool,
     },
     /// Reports the server's npm policy.
     NpmPolicy,
@@ -456,7 +455,6 @@ fn main() {
         cli.command,
         Commands::Admin {
             command: AdminCommands::SaveNpmPolicy { .. }
-                | AdminCommands::SaveBinaryPolicy { .. }
                 | AdminCommands::Sockets
                 | AdminCommands::SocketAllow { .. }
                 | AdminCommands::SocketDeny { .. }

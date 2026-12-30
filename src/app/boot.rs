@@ -3,7 +3,8 @@
 //! Invoked by `selynt-panel.service`. An app carries a `.enabled` marker while
 //! it is meant to be running; one the user stopped has none.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -12,6 +13,16 @@ use crate::sys::proc::is_process_alive;
 use crate::sys::state::{PLUGIN_PATH, STATE_BASE, list_app_names};
 
 use super::with_debug;
+
+/// Pauses before each new attempt at the apps that did not come up.
+///
+/// At boot a dependency may still be starting, and an app that exits for lack
+/// of it would otherwise stay down until someone noticed.
+const RETRY_WAITS: [Duration; 3] = [
+    Duration::from_secs(10),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+];
 
 /// Appends a line to the boot-recovery log, best effort.
 ///
@@ -64,6 +75,7 @@ pub fn recover_all() -> Vec<String> {
         log(&format!("bindguard: {e:#}"));
     }
     let mut started = Vec::new();
+    let mut failed: Vec<(PathBuf, String, String)> = Vec::new();
 
     for (user_dir, username) in crate::sys::state::list_accounts() {
         let run_dir = user_dir.join(".run");
@@ -83,8 +95,38 @@ pub fn recover_all() -> Vec<String> {
                 started.push(format!("{username}/{name}"));
             } else {
                 log(&format!("fail: {username}/{name}"));
+                failed.push((user_dir.clone(), username.clone(), name));
             }
         }
+    }
+
+    for wait in RETRY_WAITS {
+        if failed.is_empty() {
+            break;
+        }
+        log(&format!(
+            "retry: {} app(s) in {}s",
+            failed.len(),
+            wait.as_secs()
+        ));
+        std::thread::sleep(wait);
+        failed.retain(|(user_dir, username, name)| {
+            let run_dir = user_dir.join(".run");
+            // Meanwhile the user may have stopped, removed or started it.
+            if !run_dir.join(format!("{name}.enabled")).is_file() || already_running(&run_dir, name)
+            {
+                return false;
+            }
+            let up = super::start_app_detached(username, name);
+            log(&format!(
+                "{}: {username}/{name}",
+                if up { "ok" } else { "fail" }
+            ));
+            if up {
+                started.push(format!("{username}/{name}"));
+            }
+            !up
+        });
     }
 
     log("boot-recover: done");

@@ -98,6 +98,8 @@ fn run() -> Value {
     // With the apps stopped, the bind hook no longer protects anything.
     let bindguard_detached = crate::limits::bindguard::detach().is_ok();
 
+    crate::limits::sockhub::remove();
+
     // After the apps are down: the state directory is where their sockets and
     // metadata live, and stopping reads from it.
     let _ = std::fs::remove_dir_all(STATE_BASE);

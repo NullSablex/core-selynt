@@ -43,10 +43,6 @@ pub enum Kind {
     /// Rebuilds native modules for the Node in use. Not a customer choice in
     /// the preset: it follows from switching versions.
     Rebuild,
-    /// A binary app's own entry file, run with arguments: declared in
-    /// `selynt.json` or typed in the panel. Not npm; governed by its own
-    /// server policy ([`crate::sys::state::BinaryPolicy`]).
-    Binary,
 }
 
 impl Kind {
@@ -57,7 +53,6 @@ impl Kind {
             "ci" => Some(Self::Ci),
             "run" => Some(Self::Run),
             "rebuild" => Some(Self::Rebuild),
-            "bin" => Some(Self::Binary),
             _ => None,
         }
     }
@@ -69,7 +64,6 @@ impl Kind {
             Self::Ci => "ci",
             Self::Run => "run",
             Self::Rebuild => "rebuild",
-            Self::Binary => "bin",
         }
     }
 
@@ -115,7 +109,7 @@ fn build_command(
     script: &str,
     args: &[String],
     ignore_scripts: bool,
-    sockets: &[crate::limits::sockets::Granted],
+    sockets: &crate::limits::sockets::Reach,
 ) -> Command {
     let inner = build_inner(meta, kind, script, args, ignore_scripts);
     let cwd = PathBuf::from(&meta.cwd);
@@ -247,16 +241,12 @@ fn validate(
     kind_raw: &str,
     script: &str,
     args_raw: &str,
-    account: (u32, u32),
 ) -> Result<Request, (String, String)> {
     let err = |c: &str, m: String| (c.to_string(), m);
     let meta = load_app_meta(state_dir, app)
         .map_err(|_| err("app_not_found", format!("app '{app}' not found")))?;
     let kind = Kind::parse(kind_raw)
         .ok_or_else(|| err("invalid_command", format!("unknown command '{kind_raw}'")))?;
-    if matches!(kind, Kind::Binary) {
-        return validate_binary(meta, script, args_raw, account);
-    }
     if meta.app_type != "node" {
         return Err(err("not_node", "only Node.js apps run npm commands".into()));
     }
@@ -317,131 +307,6 @@ fn validate(
     })
 }
 
-/// Validates a [`Kind::Binary`] request.
-///
-/// The program is always the app's own entry file; what the request chooses
-/// is only the argument list — a command declared in `selynt.json`, extra
-/// arguments typed in the panel (a JSON list), or both. Arguments may be
-/// options: the binary runs as the account inside its sandbox, so a flag
-/// changes what it does with the account's permissions, as at start.
-fn validate_binary(
-    meta: AppMeta,
-    script: &str,
-    args_raw: &str,
-    (uid, gid): (u32, u32),
-) -> Result<Request, (String, String)> {
-    let err = |c: &str, m: String| (c.to_string(), m);
-    let interpreted = std::str::FromStr::from_str(&meta.app_type)
-        .map_or(true, crate::runtime::kind::Runtime::is_interpreted);
-    if interpreted {
-        return Err(err(
-            "not_binary",
-            "only binary apps run their own commands".into(),
-        ));
-    }
-    if !crate::sys::state::binary_policy().enabled {
-        return Err(err(
-            "command_disabled",
-            "the server administrator disabled running the app's commands".into(),
-        ));
-    }
-    let extra: Vec<String> = if args_raw.is_empty() {
-        Vec::new()
-    } else {
-        serde_json::from_str(args_raw).map_err(|_| {
-            err(
-                "invalid_arguments",
-                "arguments must be a JSON list of strings".into(),
-            )
-        })?
-    };
-    let mut argv = if script.is_empty() {
-        Vec::new()
-    } else {
-        if !super::commands::is_safe_script_name(script) {
-            return Err(err(
-                "invalid_script",
-                "command name is not acceptable".into(),
-            ));
-        }
-        let declared =
-            super::bincmd::load(Path::new(&meta.cwd), uid, gid).map_err(|p| match p {
-                super::bincmd::Problem::Missing => err(
-                    "unknown_command",
-                    format!("no {} in the app directory", super::bincmd::FILE),
-                ),
-                super::bincmd::Problem::Invalid(m) => err("invalid_manifest", m),
-            })?;
-        declared
-            .into_iter()
-            .find(|(n, _)| n == script)
-            .map(|(_, a)| a)
-            .ok_or_else(|| {
-                err(
-                    "unknown_command",
-                    format!("'{script}' is not declared in {}", super::bincmd::FILE),
-                )
-            })?
-    };
-    // Running the entry with no arguments is starting a second copy of the
-    // app — that is what Start is for.
-    if script.is_empty() && extra.is_empty() {
-        return Err(err(
-            "missing_arguments",
-            "choose a declared command or type the arguments".into(),
-        ));
-    }
-    argv.extend(extra);
-    super::args::validate(&argv).map_err(|(_, m)| err("invalid_arguments", m))?;
-
-    let label = if script.is_empty() {
-        let mut l = format!("{} {}", meta.entry, argv.join(" "));
-        if l.len() > 200 {
-            let mut cut = 200;
-            while !l.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            l.truncate(cut);
-            l.push('…');
-        }
-        l
-    } else {
-        script.to_string()
-    };
-    Ok(Request {
-        meta,
-        kind: Kind::Binary,
-        policy: npm_policy(),
-        script: script.to_string(),
-        args: argv,
-        label,
-    })
-}
-
-/// The binary command, before confinement: the app's entry file with the
-/// arguments expanded by the `.env` rules, and the `.env` as environment —
-/// the same view the app has at start. Runs inside the job unit, as the
-/// account, so `.env` is read with the account's permissions.
-fn build_binary(meta: &AppMeta, argv: &[String], (uid, gid): (u32, u32)) -> Command {
-    let cwd = PathBuf::from(&meta.cwd);
-    let panel = [("SELYNT_HOST", meta.host.as_str())];
-    let env = super::dotenv::load(&cwd, uid, gid, &panel);
-    let mut inner = Command::new(cwd.join(&meta.entry));
-    for a in argv {
-        inner.arg(super::dotenv::expand_arg(a, &env, &panel));
-    }
-    inner.current_dir(&cwd);
-    inner.env("PATH", "/usr/bin:/bin");
-    inner.env("HOME", &cwd);
-    for (k, v) in &env {
-        inner.env(k, v);
-    }
-    for (k, v) in panel {
-        inner.env(k, v);
-    }
-    inner
-}
-
 fn unit_active(unit: &str) -> bool {
     Command::new("systemctl")
         .args(["is-active", "--quiet", unit])
@@ -470,7 +335,7 @@ pub fn launch(
     uid: u32,
     gid: u32,
 ) -> Result<Value, (String, String)> {
-    let req = validate(state_dir, app, kind_raw, script, args_raw, (uid, gid))?;
+    let req = validate(state_dir, app, kind_raw, script, args_raw)?;
     let unit = job_unit(username, app);
     let paths = Paths::new(state_dir, app);
 
@@ -513,7 +378,11 @@ pub fn launch(
         .arg("--property=KillSignal=SIGINT")
         .arg("--property=TimeoutStopSec=5")
         // Safety ceiling, above the limit the job applies itself.
-        .arg(format!("--property=RuntimeMaxSec={}", TIMEOUT_SECS + 60));
+        .arg(format!("--property=RuntimeMaxSec={}", TIMEOUT_SECS + 60))
+        .arg(format!(
+            "--property=TasksMax={}",
+            crate::limits::usage::APP_TASKS_MAX
+        ));
     if let Some(l) = crate::limits::usage::app_limits_for(state_dir, username, app, &req.meta) {
         run.arg(format!("--property=MemoryHigh={}", l.high));
         run.arg(format!("--property=MemoryMax={}", l.max));
@@ -567,7 +436,7 @@ pub fn cmd_job_exec(
     args_raw: &str,
     uid: u32,
     gid: u32,
-    sockets: &[crate::limits::sockets::Granted],
+    sockets: &crate::limits::sockets::Reach,
     dbg: Option<&Value>,
 ) -> ! {
     let expected = format!("0::{}", job_cgroup(username, app));
@@ -579,7 +448,7 @@ pub fn cmd_job_exec(
         );
     }
 
-    let req = match validate(state_dir, app, kind_raw, script, args_raw, (uid, gid)) {
+    let req = match validate(state_dir, app, kind_raw, script, args_raw) {
         Ok(r) => r,
         Err((c, m)) => user_error(&c, &m),
     };
@@ -597,19 +466,14 @@ pub fn cmd_job_exec(
         }),
     );
 
-    let cmd = if matches!(req.kind, Kind::Binary) {
-        let inner = build_binary(&req.meta, &req.args, (uid, gid));
-        crate::limits::sandbox::wrap_command(&inner, Path::new(&req.meta.cwd), sockets)
-    } else {
-        build_command(
-            &req.meta,
-            req.kind,
-            &req.script,
-            &req.args,
-            req.policy.ignore_scripts,
-            sockets,
-        )
-    };
+    let cmd = build_command(
+        &req.meta,
+        req.kind,
+        &req.script,
+        &req.args,
+        req.policy.ignore_scripts,
+        sockets,
+    );
     let (code, timed_out) = run_to_completion(cmd, &paths.log);
     record_outcome(
         &paths,
@@ -1086,7 +950,7 @@ mod tests {
             "/opt/bwrap",
             &inner,
             std::path::Path::new("/home/bob/apps/api"),
-            &[],
+            &crate::limits::sockets::Reach::default(),
         );
         let a = args_of(&c);
         assert!(

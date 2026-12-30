@@ -66,6 +66,10 @@ pub fn plan(command: Commands, ctx: &Ctx<'_>) -> Deferred {
             let (sd, d) = (state_dir, dbg);
             Box::new(move || app::commands::cmd_status_isolated(&sd, d.as_ref()))
         }
+        Commands::Console { name, line } => {
+            let (sd, d) = (state_dir, dbg);
+            Box::new(move || app::console::cmd_console(&sd, &name, &line, d.as_ref()))
+        }
         Commands::Logs {
             name,
             lines,
@@ -106,7 +110,7 @@ pub fn plan(command: Commands, ctx: &Ctx<'_>) -> Deferred {
         } => {
             // Resolved here, as root: knowing who serves each socket requires
             // reading other users' processes in `/proc`.
-            let sockets = limits::sockets::for_account(&state_dir, &username, uid);
+            let sockets = limits::sockets::for_account(&state_dir, &username, uid, gid);
             let (sd, d) = (state_dir, dbg);
             Box::new(move || {
                 app::job::cmd_job_exec(
@@ -397,15 +401,6 @@ pub fn plan(command: Commands, ctx: &Ctx<'_>) -> Deferred {
             }
             AdminCommands::SaveDefaultIsolated { isolated } => {
                 let out = admin::server::save_default_isolated(isolated);
-                let d = dbg;
-                Box::new(move || crate::emit_prelude_result(out, d.as_ref()))
-            }
-            AdminCommands::BinaryPolicy => {
-                let d = dbg;
-                Box::new(move || admin::server::cmd_binary_policy(d.as_ref()))
-            }
-            AdminCommands::SaveBinaryPolicy { enabled } => {
-                let out = admin::server::save_binary_policy(enabled);
                 let d = dbg;
                 Box::new(move || crate::emit_prelude_result(out, d.as_ref()))
             }

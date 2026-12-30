@@ -216,11 +216,13 @@ Um `bind()` em porta fixa num endereço fora do loopback é recusado no kernel (
 - **`.app` pertence ao root:** é o arquivo que diz o que executar. Se a conta pudesse escrevê-lo, escolheria o que roda com privilégio; toda escrita passa por `write_as_root`, e metadado de outro dono é recusado
 - **Runtimes verificados antes de executar:** a detecção *executa* cada candidato para ler a versão, então só aceita binário do root em diretório não-gravável — árvores de runtime costumam ficar com o dono de quem as descompactou
 - **Isolamento entre apps da mesma conta:** com o isolamento ligado, cada app roda sem enxergar arquivos, processos ou sockets dos vizinhos
+- **Sockets de serviço no sandbox:** o app isolado só alcança os permitidos (bancos de dados, o Redis da conta), nunca um atendido por root. Eles acompanham o serviço: depois de um reinício, o app reconecta sem precisar ser reiniciado
+- **Contenção:** cada app tem até 512 processos e threads (2048 por conta), roda sem as chamadas de sistema que um app web não usa (`mount`, `ptrace`, namespaces, módulos do kernel, `bpf`…) e, isolado, sem o IPC System V da conta
 - **Bloqueio de portas de rede:** `bind()` em porta fixa fora do loopback é recusado no kernel (BPF de cgroup); uma varredura periódica derruba o app que ainda assim exponha porta TCP alcançável de fora — loopback continua permitido
 - **ACL no socket:** `setfacl` com fallback para `chmod` para o usuário web
 - **Validação de path traversal:** nomes de apps e `entry`/`host` são validados contra `..`, `/` e bytes nulos
 - **Criação atômica:** arquivos `.app` usam `create_new` para evitar race condition TOCTOU
-- **Log rotation:** arquivos maiores que 50 MB são truncados mantendo as últimas 5.000 linhas
+- **Rotação de logs:** cada início guarda a execução anterior pela data (`<app>.out.<AAAAmmdd-HHMMSS>.log`), as últimas 7 de cada fluxo; arquivo acima de 50 MB é cortado nas últimas 5.000 linhas antes; o log de um app em execução é cortado e guardado ao passar de 10 MB
 
 ---
 

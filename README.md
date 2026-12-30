@@ -218,11 +218,13 @@ A `bind()` to a fixed port on a non-loopback address is refused in the kernel (`
 - **`.app` belongs to root:** it is the file that says what to execute. If the account could write it, it would choose what runs with privilege; every write goes through `write_as_root`, and metadata owned by anyone else is refused
 - **Runtimes verified before running:** detection *runs* each candidate to read its version, so it only accepts root-owned binaries in non-writable directories — runtime trees often keep the owner of whoever unpacked them
 - **Isolation between apps of the same account:** with isolation on, each app runs without seeing its neighbours' files, processes or sockets
+- **Service sockets in the sandbox:** an isolated app reaches only the allowed ones (databases, the account's Redis), never one served by root. They follow the service: after a restart the app reconnects without being restarted itself
+- **Containment:** each app is limited to 512 processes and threads (2048 per account), runs without the system calls a web app does not need (`mount`, `ptrace`, namespaces, kernel modules, `bpf`…) and, isolated, without the account's System V IPC
 - **Network port blocking:** a `bind()` to a fixed port outside loopback is refused in the kernel (cgroup BPF); a periodic sweep takes down an app that still exposes a TCP port reachable from outside — loopback stays allowed
 - **Socket ACL:** `setfacl` with a `chmod` fallback for the web user
 - **Path traversal validation:** app names and `entry`/`host` are validated against `..`, `/` and null bytes
 - **Atomic creation:** `.app` files use `create_new` to avoid a TOCTOU race
-- **Log rotation:** files larger than 50 MB are truncated, keeping the last 5,000 lines
+- **Log rotation:** each start keeps the previous run under its date (`<app>.out.<YYYYmmdd-HHMMSS>.log`), the last 7 per stream; one over 50 MB is first cut to its last 5,000 lines; a running app's log is cut and archived past 10 MB
 
 ---
 

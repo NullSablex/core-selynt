@@ -28,15 +28,18 @@ const PANEL_SERVICE: &str = "\
 [Unit]
 Description=Selynt Panel — restaurar aplicações após reinício
 After=network-online.target directadmin.service lsws.service
+# Databases first: an app that connects once, as it starts, does not try again.
+# Names that do not exist on the server are ignored.
+After=mysqld.service mariadb.service mysql.service postgresql.service redis.service
 Wants=network-online.target
 
 [Service]
-Type=oneshot
+# Not oneshot: it may wait to retry an app, and the boot must not wait with it.
+Type=simple
 ExecStart={BIN} boot-recover
-RemainAfterExit=no
 User=root
 
-# The apps this unit starts must outlive it. systemd kills a oneshot service's
+# The apps this unit starts must outlive it. systemd kills a service's
 # whole cgroup once it exits, which is why nothing survived a reboot before:
 # every app came back up and died moments later. `KillMode=process` limits that
 # to the main process.
@@ -95,7 +98,7 @@ KillMode=process
 
 const PROXYSYNC_TIMER: &str = "\
 [Unit]
-Description=Selynt Panel — verificação de rotas pending
+Description=Selynt Panel — verificação de rotas pendentes
 
 [Timer]
 # The sync only does work when there is something to sync, so a short interval

@@ -9,6 +9,21 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ### Security
 
+**Contenção do app: limite de processos, IPC isolado e filtro de chamadas**
+- Sem limite de processos, um fork bomb num app enchia a tabela do sistema e
+  derrubava o servidor inteiro. Cada app e cada comando passam a ter
+  `TasksMax=512`, e a conta toda `TasksMax=2048`
+- O app isolado enxergava a memória compartilhada e as filas System V de toda
+  a conta, que não passam por arquivo. O sandbox ganha `--unshare-ipc`
+- As chamadas de sistema que um app web não usa e que abrem caminho para
+  exploits do kernel passam a ser recusadas com `EPERM`: `mount`, `ptrace`,
+  `unshare`/`setns` e namespaces no `clone`, módulos do kernel, `bpf`,
+  `keyctl`, `perf_event_open`, `userfaultfd` e outras. `clone3` e `io_uring`
+  respondem `ENOSYS`, e a biblioteca C cai na alternativa. Vale para apps com
+  e sem isolamento e para os comandos npm
+- App que dependa de criar namespaces, como o Chromium do Puppeteer com
+  sandbox próprio, precisa rodar com `--no-sandbox`
+
 **Quebra de linha num valor reescrevia o `.app`**
 - O `.app` (do root, `chave=valor` por linha) diz o que executar e era
   gravado pelo lado root com os valores do `add` como chegavam; a validação só
@@ -173,6 +188,18 @@ correção.
   deduplicar; o alvo resolvido era descartado e o caminho original executado
 
 ### Added
+
+**Console: linhas para a entrada padrão do app**
+- O comando novo `console <app> -- <linha>` escreve uma linha na entrada
+  padrão do app em execução; a resposta sai no log, como o resto da saída. O
+  que a linha significa é com o app: o core só recusa o que não cabe numa
+  linha (quebra de linha, `\r`, NUL ou mais de 1024 bytes)
+- A entrada do app passa a ser um FIFO em `.run/<app>.console`, da conta e
+  com modo 0600, criado a cada início sem seguir link. O app o mantém aberto
+  para leitura e escrita, então não recebe fim de arquivo quando quem
+  escreveu fecha: muito programa encerra ao ler EOF da entrada
+- Vale para binários e Node, com e sem isolamento. App já em execução ganha o
+  console no próximo início; até lá, `console_unavailable`
 
 **Argumentos para a aplicação**
 - `add --arg` (repetível) e o comando novo `set-args <app> [--arg …]`: a
@@ -380,6 +407,21 @@ com o modo anterior, para a interface poder avisar quais precisam reiniciar.
 
 ### Fixed
 
+**Log sobrescrito a cada início e escondido com o app parado**
+- Cada início truncava o log, e a saída da execução anterior se perdia. Ela
+  passa a ser guardada ao lado, pela data (`<app>.out.<AAAAmmdd-HHMMSS>.log`),
+  as últimas 7 de cada fluxo; arquivo acima de 50 MB é cortado nas últimas
+  linhas antes de ser guardado
+- `logs` respondia vazio sempre que o app não estava rodando, justo quando a
+  saída diz por que ele parou. Passa a devolver a última execução, com
+  `running` para o painel marcar as linhas como passadas
+- O log novo nascia do root quando o arquivo não existia; passa a ser da conta
+- Um app que ficava dias no ar fazia o log crescer sem limite, porque o corte
+  só acontecia no início. A varredura de 5s (`sync-proxy`) passa a cortar o log
+  de um app em execução acima de 10 MB: copia para o arquivo datado e esvazia o
+  original, onde o app segue escrevendo. O trabalho roda num processo que é a
+  conta, sem root, porque a pasta é dela
+
 **`${VAR}` no `.env` chegava ao app ao pé da letra**
 - `API_SOCKET=${SELYNT_SOCKET}` dava ao app a string `${SELYNT_SOCKET}`, que
   ele usava como caminho relativo — e criava um socket com esse nome na pasta
@@ -395,9 +437,18 @@ com o modo anterior, para a interface poder avisar quais precisam reiniciar.
 - O sandbox monta `/usr` inteiro, e com ele vinham `/usr/local/directadmin` e
   `/usr/local/lsws*`, com o socket interno do DA e o `cgid` do LiteSpeed: o
   app isolado se conectava a eles, por fora da recusa fixa de sockets
-- Todo socket em escuta sob um caminho de sistema montado que não seja
-  permitido passa a ser coberto com `/dev/null`, e o `connect()` é recusado.
-  A lista vem do `/proc/net/unix`, então vale também para os jobs npm
+- Os diretórios desses serviços passam a aparecer vazios no sandbox, só com a
+  `lib/` do plugin. Cobrir só o socket não bastava: a cobertura fica presa ao
+  arquivo e cai quando o serviço reinicia e o recria
+- Qualquer outro socket em escuta sob um caminho de sistema montado, que não
+  seja permitido, é coberto com `/dev/null`, e o `connect()` é recusado. Vale
+  também para os jobs npm
+
+**Um app podia mascarar quem atende um socket**
+- `/proc/net/unix` traz o caminho como cada processo o vê: um app que abrisse,
+  dentro do sandbox, um socket com o caminho de um serviço do sistema aparecia
+  no lugar dele, e a checagem de "atendido por root" lia o uid do app. Com o
+  mesmo caminho repetido, passa a valer o menor uid
 
 **App isolado não alcançava os sockets de serviço, como o do banco de dados**
 - O sandbox só montava `/usr`, `/bin`, `/sbin`, `/lib*` e `/etc`, então
@@ -421,10 +472,20 @@ com o modo anterior, para a interface poder avisar quais precisam reiniciar.
 - Novos comandos `admin sockets` (todos os sockets do servidor, classificados,
   com o motivo de cada recusa), `socket-allow`, `socket-deny` e
   `socket-reset`. Só o admin do servidor; revendedor não
-- O diretório do socket é montado quando fica em `/run` e não guarda outro
-  socket não permitido, para sobreviver ao serviço reiniciar; fora disso, só o
-  arquivo, para nunca expor o datadir. Socket montado como arquivo some quando
-  o serviço o recria: o app precisa ser reiniciado depois
+- O app acompanha o serviço: se o banco reinicia, ou só sobe depois do app, o
+  socket volta a funcionar em segundos, sem reiniciar o app. Montar o arquivo
+  o prenderia ao socket antigo, então o sandbox recebe um diretório por conta
+  (`/run/selynt-sockets/<uid>`), onde o root mantém montado o socket atual; o
+  `sync-proxy`, que já roda a cada 5s, o atualiza. Quem atende o socket é
+  conferido de novo a cada troca, e `socket-deny` passa a valer também para os
+  apps no ar
+- O app precisa tentar de novo: a conexão feita enquanto o serviço está fora
+  continua falhando
+
+**App que dependia do banco ficava fora do ar após reiniciar o servidor**
+- A recuperação dos apps não esperava o banco e tentava cada app uma vez só. O
+  serviço passa a vir depois do MySQL/MariaDB, PostgreSQL e Redis, e o app que
+  não subir é tentado de novo após 10, 30 e 60 segundos
 
 **App rápido era dado como travado ao iniciar**
 - O app é lançado no prelúdio root, e o start segue depois, em outro passo.

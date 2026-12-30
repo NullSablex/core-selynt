@@ -3,9 +3,9 @@
 
 pub mod appfile;
 pub mod args;
-pub mod bincmd;
 pub mod boot;
 pub mod commands;
+pub mod console;
 pub mod dotenv;
 pub mod job;
 pub mod logs;
@@ -208,6 +208,7 @@ pub fn stop_internal(state_dir: &Path, name: &str, meta: &AppMeta, timeout_secs:
     crate::sys::state::remove_socket(state_dir, meta);
     let _ = std::fs::remove_file(state_dir.join(".run").join(format!("{name}.pid")));
     let _ = std::fs::remove_file(state_dir.join(".run").join(format!("{name}.meta")));
+    console::remove(state_dir, name);
 }
 
 #[cfg(test)]

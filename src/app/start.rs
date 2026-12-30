@@ -17,7 +17,7 @@ use crate::sys::proc::{
 use crate::sys::state::{AppMeta, PLUGIN_PATH, load_app_meta, socket_path_for};
 use crate::webserver::acl::apply_acl;
 
-use super::logs::rotate_log_if_needed;
+use super::logs::archive_previous;
 use super::{get_status, signal_sync, to_nix_pid, validate_safe_component, with_debug};
 use crate::runtime::node::{NODE_MIN_MAJOR, NODE_MIN_MINOR, get_node_version_raw, node_version_ok};
 
@@ -189,15 +189,16 @@ pub fn cmd_start(
         spawn_app(
             &meta,
             name,
+            state_dir,
             &socket_path,
             None,
             None,
-            crate::sys::state::account_is_isolated(state_dir),
             // Root already dropped: only what the account sees on its own (see `for_account`).
-            &crate::limits::sockets::for_account(
+            &reach_for(
                 state_dir,
                 username,
                 nix::unistd::getuid().as_raw(),
+                nix::unistd::getgid().as_raw(),
             ),
         )
     });
@@ -226,6 +227,20 @@ pub fn cmd_start(
     // Up: the previous failure, if any, no longer says anything about the app.
     crate::sys::state::clear_failure(state_dir, name);
     success(with_debug(json!({ "pid": pid }), dbg))
+}
+
+/// The sockets the app will reach. Only a sandboxed app needs them handed over.
+fn reach_for(
+    state_dir: &Path,
+    username: &str,
+    uid: u32,
+    gid: u32,
+) -> crate::limits::sockets::Reach {
+    if crate::sys::state::account_is_isolated(state_dir) {
+        crate::limits::sockets::for_account(state_dir, username, uid, gid)
+    } else {
+        crate::limits::sockets::Reach::default()
+    }
 }
 
 /// Spawns an app into its own systemd scope. Must be called as root, before
@@ -258,24 +273,40 @@ pub fn spawn_into_scope(
     Some(spawn_app(
         meta,
         name,
+        state_dir,
         &socket_path,
         Some((username, uid, gid)),
         limits,
-        crate::sys::state::account_is_isolated(state_dir),
-        &crate::limits::sockets::for_account(state_dir, username, uid),
+        &reach_for(state_dir, username, uid, gid),
     ))
 }
 
 /// Opens an app's log files, truncating them first.
 ///
-/// Each run starts empty: the panel shows what the app is saying *now*, and
-/// keeping the previous run's output made fixed errors look current.
-fn open_log_files(cwd: &Path, name: &str) -> (std::fs::File, std::fs::File) {
+/// Each run starts empty: the panel shows what the app is saying *now*. The
+/// previous run's output is kept beside it, under its date (`archive_previous`).
+fn open_log_files(
+    cwd: &Path,
+    name: &str,
+    (uid, gid): (u32, u32),
+) -> (std::fs::File, std::fs::File) {
     // Still running as root, in an account folder: nothing here follows symlinks.
     let open = |path: &Path, which: &str| {
-        rotate_log_if_needed(path);
+        archive_previous(path);
         match crate::sys::fs::open_log_nofollow(path, true) {
-            Ok(f) => f,
+            // A fresh file is born root's when this runs as root: hand it to
+            // the account, whose log it is.
+            Ok(f) => {
+                use std::os::fd::AsRawFd;
+                // SAFETY: the descriptor is valid while `f` lives.
+                if unsafe { libc::fchown(f.as_raw_fd(), uid, gid) } != 0 {
+                    system_error(
+                        "log_open_failed",
+                        &format!("{which} log: chown: {}", std::io::Error::last_os_error()),
+                    );
+                }
+                f
+            }
             Err(e) => system_error("log_open_failed", &format!("{which} log: {e:#}")),
         }
     };
@@ -318,7 +349,7 @@ fn apply_sandbox(
     isolated: bool,
     cwd: &Path,
     socket_path: &Path,
-    sockets: &[crate::limits::sockets::Granted],
+    sockets: &crate::limits::sockets::Reach,
 ) -> Command {
     if !isolated {
         return cmd;
@@ -338,14 +369,14 @@ fn apply_sandbox(
 fn spawn_app(
     meta: &AppMeta,
     name: &str,
+    state_dir: &Path,
     socket_path: &Path,
     scope: Option<(&str, u32, u32)>,
     limits: Option<crate::limits::policy::AppLimits>,
-    isolated: bool,
-    sockets: &[crate::limits::sockets::Granted],
+    sockets: &crate::limits::sockets::Reach,
 ) -> u32 {
+    let isolated = crate::sys::state::account_is_isolated(state_dir);
     let cwd_path = PathBuf::from(&meta.cwd);
-    let (stdout_file, stderr_file) = open_log_files(&cwd_path, name);
 
     let entry_path = cwd_path.join(&meta.entry);
     let socket_str = socket_path.to_string_lossy().to_string();
@@ -359,6 +390,7 @@ fn spawn_app(
         },
         |(_, u, g)| (u, g),
     );
+    let (stdout_file, stderr_file) = open_log_files(&cwd_path, name, account);
     let panel_vars = [
         ("SELYNT_SOCKET", socket_str.as_str()),
         ("SELYNT_HOST", meta.host.as_str()),
@@ -395,16 +427,29 @@ fn spawn_app(
 
     // Applied after wrapping: these are not readable back off a Command, so
     // they have to land on whichever one is actually spawned.
-    cmd.stdin(std::process::Stdio::null());
+    // The console: a FIFO the panel writes lines to (see `console`). Without
+    // one the app still starts, reading nothing.
+    match super::console::open_for_app(state_dir, name, account.0, account.1) {
+        Some(f) => cmd.stdin(f),
+        None => cmd.stdin(std::process::Stdio::null()),
+    };
     cmd.stdout(stdout_file);
     cmd.stderr(stderr_file);
     cmd.current_dir(&meta.cwd);
 
     // `setsid` makes the child a new session leader so signals delivered to
     // the parent (or the controlling terminal) don't leak into the child tree.
+    // Without the sandbox, the filter goes in here and is inherited across
+    // `systemd-run`, which needs none of the calls it refuses. Inside the
+    // sandbox it cannot: bubblewrap mounts and creates namespaces, so it gets
+    // the filter to apply itself, last, right before the app.
+    let filter = (!isolated).then(crate::limits::seccomp::program);
     unsafe {
-        cmd.pre_exec(|| {
+        cmd.pre_exec(move || {
             nix::unistd::setsid().map_err(|e| std::io::Error::other(e.to_string()))?;
+            if let Some(f) = &filter {
+                crate::limits::seccomp::install(f)?;
+            }
             Ok(())
         });
     }
@@ -489,7 +534,11 @@ fn wrap_in_scope(
         // Keep the app alive when systemd stops the unit that spawned it.
         // (`--scope` only accepts a subset of unit properties; NoNewPrivileges
         // is not among them — the drop below is handled by --uid/--gid.)
-        .arg("--property=KillMode=process");
+        .arg("--property=KillMode=process")
+        .arg(format!(
+            "--property=TasksMax={}",
+            crate::limits::usage::APP_TASKS_MAX
+        ));
 
     // MemoryMin is what the app is guaranteed against reclaim; MemoryHigh
     // throttles it first, giving it a chance to give memory back; MemoryMax is

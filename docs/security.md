@@ -8,4 +8,4 @@
 - **Socket ACL:** `setfacl` with fallback to `chmod` for the web user
 - **Path traversal validation:** app names and `entry`/`host` are validated against `..`, `/` and null bytes
 - **Atomic creation:** `.app` files use `create_new` to avoid TOCTOU race conditions
-- **Log rotation:** files larger than 50 MB are truncated keeping the last 5,000 lines
+- **Log rotation:** each start keeps the previous run under its date (`<app>.out.<YYYYmmdd-HHMMSS>.log`), the last 7 per stream; one over 50 MB is first cut to its last 5,000 lines; a running app's log is cut and archived past 10 MB, by a child that is the account

@@ -8,5 +8,7 @@ pub mod bindguard;
 pub mod netguard;
 pub mod policy;
 pub mod sandbox;
+pub mod seccomp;
 pub mod sockets;
+pub mod sockhub;
 pub mod usage;

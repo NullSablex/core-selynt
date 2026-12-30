@@ -48,7 +48,7 @@ const DA_MY_CNF: &str = "/usr/local/directadmin/conf/my.cnf";
 /// Paths always refused, compared with the real path (links resolved).
 /// Ending in `*`, it is a text prefix (`lsws-<suffix>`); otherwise the path
 /// itself and everything below it.
-const REFUSED: [&str; 20] = [
+const REFUSED: [&str; 21] = [
     "/run/systemd",
     "/run/dbus",
     "/run/user",
@@ -69,7 +69,12 @@ const REFUSED: [&str; 20] = [
     "/run/pure-certd.sock",
     STATE_BASE,
     PLUGIN_PATH,
+    super::sockhub::BASE,
 ];
+
+/// Sockets `DirectAdmin` provides per account, relative to the home. Known in
+/// advance so an app started before the service still finds it later.
+const ACCOUNT_BUILTIN: [&str; 1] = [".redis/redis.sock"];
 
 /// Why a socket is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,13 +116,24 @@ impl Inventory {
             listening_sockets(&std::fs::read_to_string("/proc/net/unix").unwrap_or_default());
         let wanted: HashSet<u64> = listening.iter().map(|(i, _)| *i).collect();
         let owners = socket_owners(&wanted);
-        let serving = listening
-            .into_iter()
-            .map(|(ino, p)| {
-                let real = std::fs::canonicalize(&p).unwrap_or(p);
-                (real, owners.get(&ino).copied())
-            })
-            .collect();
+        Self::merge(listening.into_iter().map(|(ino, p)| {
+            let real = std::fs::canonicalize(&p).unwrap_or(p);
+            (real, owners.get(&ino).copied())
+        }))
+    }
+
+    /// The same path can show up more than once: `/proc/net/unix` carries the
+    /// path as each process sees it, so an app can bind, inside its sandbox, the
+    /// path of a system service. The lowest uid wins — root above all — or that
+    /// app would make a socket of root's look like its own.
+    fn merge(entries: impl Iterator<Item = (PathBuf, Option<u32>)>) -> Self {
+        let mut serving: HashMap<PathBuf, Option<u32>> = HashMap::new();
+        for (path, uid) in entries {
+            serving
+                .entry(path)
+                .and_modify(|u| *u = [*u, uid].into_iter().flatten().min())
+                .or_insert(uid);
+        }
         Self { serving }
     }
 
@@ -388,28 +404,185 @@ pub fn resolve(
     out
 }
 
-/// Root-side shortcut: reads the server and the configuration, then resolves.
-pub fn resolve_for(uid: u32, home: &Path, app_dirs: &[PathBuf]) -> Vec<Granted> {
+/// The admin's configuration and `DirectAdmin`'s, as text: what, besides who
+/// listens, decides which sockets are granted.
+pub fn config_text() -> String {
+    let read = |p: &Path| std::fs::read_to_string(p).unwrap_or_default();
+    format!("{}\0{}", read(&config_path()), read(Path::new(DA_MY_CNF)))
+}
+
+/// The listening sockets that could be granted to someone: all but those on
+/// the refused list.
+pub fn candidates_listening() -> Vec<(u64, PathBuf)> {
+    let mut all = listening_sockets(&std::fs::read_to_string("/proc/net/unix").unwrap_or_default());
+    all.retain(|(_, p)| {
+        // `/var/run` is a link to `/run`, and services announce either one.
+        let p = p
+            .strip_prefix("/var/run")
+            .map_or_else(|_| p.clone(), |rest| Path::new("/run").join(rest));
+        !listed(&p)
+    });
+    all.sort();
+    all
+}
+
+/// What an account is granted right now, given who serves what.
+pub fn granted_with(state_dir: &Path, username: &str, uid: u32, inv: &Inventory) -> Vec<Granted> {
+    let Some(home) = crate::sys::auth::lookup_home(username) else {
+        return Vec::new();
+    };
     let acct = Account {
         uid,
-        home,
-        app_dirs,
+        home: Path::new(&home),
+        app_dirs: &app_dirs(state_dir),
     };
     let da = std::fs::read_to_string(DA_MY_CNF).unwrap_or_default();
-    resolve(&acct, &AdminConfig::load(), &da, &Inventory::scan())
+    resolve(&acct, &AdminConfig::load(), &da, inv)
+}
+
+/// The account's directory of live sockets, as the sandbox will see it.
+#[derive(Debug, Default)]
+pub struct Hub {
+    pub dir: PathBuf,
+    /// Advertised path → slot in `dir`. Includes sockets that do not exist yet.
+    pub links: Vec<(PathBuf, String)>,
+}
+
+/// What an isolated app reaches.
+#[derive(Debug, Default)]
+pub struct Reach {
+    pub granted: Vec<Granted>,
+    /// `None` when it could not be set up: the sockets are then bound one by
+    /// one and stop working if their service restarts.
+    pub hub: Option<Hub>,
 }
 
 /// The sockets of the account owning `state_dir`. Called on the root side;
 /// after the privilege drop, reading `/proc` does not see other users'
 /// processes and every global socket is left out — failing closed.
-pub fn for_account(state_dir: &Path, username: &str, uid: u32) -> Vec<Granted> {
-    let Some(home) = crate::sys::auth::lookup_home(username) else {
-        return Vec::new();
+pub fn for_account(state_dir: &Path, username: &str, uid: u32, gid: u32) -> Reach {
+    let granted = granted_with(state_dir, username, uid, &Inventory::scan());
+    if !nix::unistd::geteuid().is_root() {
+        return Reach { granted, hub: None };
+    }
+    let hub = match super::sockhub::prepare(uid, gid, &granted) {
+        Ok(dir) => Some(Hub {
+            dir,
+            links: links_for(state_dir, username, &granted),
+        }),
+        Err(e) => {
+            crate::sys::output::debug(format!("sockhub: {e:#}"));
+            None
+        }
     };
-    resolve_for(uid, Path::new(&home), &app_dirs(state_dir))
+    Reach { granted, hub }
 }
 
-/// The account's application directories, for [`resolve_for`].
+/// Where the account's own sockets seen so far are kept, one per line.
+///
+/// They have no fixed path, and an app may start while their service is down —
+/// at boot, for instance. Only a path is remembered: what fills the slot is
+/// decided by [`resolve`], every time.
+fn seen_path(state_dir: &Path) -> PathBuf {
+    state_dir.join(".run/sockets.seen")
+}
+
+/// Limit of remembered sockets per account.
+const SEEN_MAX: usize = 32;
+
+fn remember(state_dir: &Path, granted: &[Granted]) -> Vec<PathBuf> {
+    let file = seen_path(state_dir);
+    // The account can create files in `.run`; only root's is believed.
+    let ours = std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_file() && m.uid() == 0);
+    let old = if ours {
+        std::fs::read_to_string(&file).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let mut seen: Vec<PathBuf> = granted
+        .iter()
+        .filter(|g| g.origin == Origin::Account)
+        .map(|g| g.announced.clone())
+        .filter(|p| !p.to_string_lossy().contains('\n'))
+        .collect();
+    seen.sort();
+    for p in old.lines().map(PathBuf::from) {
+        if !seen.contains(&p) && p.parent().is_some_and(Path::is_dir) {
+            seen.push(p);
+        }
+    }
+    seen.truncate(SEEN_MAX);
+    let text = seen.iter().fold(String::new(), |mut acc, p| {
+        acc.push_str(&p.to_string_lossy());
+        acc.push('\n');
+        acc
+    });
+    if text != old {
+        let _ = crate::sys::fs::atomic_write(&file, text.as_bytes());
+    }
+    seen
+}
+
+/// Every path the sandbox links to a slot, live or not.
+fn links_for(state_dir: &Path, username: &str, granted: &[Granted]) -> Vec<(PathBuf, String)> {
+    let cfg = AdminConfig::load();
+    let da = std::fs::read_to_string(DA_MY_CNF).unwrap_or_default();
+    let home = crate::sys::auth::lookup_home(username).unwrap_or_default();
+    let mut paths: Vec<PathBuf> = global_candidates(&cfg, &da)
+        .into_iter()
+        .map(|(p, _)| PathBuf::from(p))
+        .collect();
+    if !home.is_empty() {
+        paths.extend(ACCOUNT_BUILTIN.iter().map(|p| Path::new(&home).join(p)));
+    }
+    paths.extend(remember(state_dir, granted));
+    paths.retain(|p| !cfg.denies(p, p));
+    build_links(paths, granted, &app_dirs(state_dir))
+}
+
+/// Pairs each path with its slot, leaving out those a link cannot stand for.
+fn build_links(
+    paths: Vec<PathBuf>,
+    granted: &[Granted],
+    app_dirs: &[PathBuf],
+) -> Vec<(PathBuf, String)> {
+    let slot = super::sockhub::slot_name;
+    let all = paths
+        .into_iter()
+        .map(|p| (slot(&p), p))
+        // The real path too, for apps configured with it.
+        .chain(
+            granted
+                .iter()
+                .map(|g| (slot(&g.announced), g.announced.clone())),
+        )
+        .chain(granted.iter().map(|g| (slot(&g.announced), g.real.clone())));
+
+    let mut out: Vec<(PathBuf, String)> = Vec::new();
+    for (slot, p) in all {
+        let plain = p.is_absolute()
+            && !p
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir));
+        let clashes = ["/proc", "/dev"].iter().any(|d| p.starts_with(d))
+            // Mounted whole and read-only: already visible there, and live.
+            || on_system_path(&p)
+            || app_dirs.iter().any(|d| p.starts_with(d) || d.starts_with(&p))
+            || out.iter().any(|(o, _)| p.starts_with(o) || o.starts_with(&p));
+        if plain && !clashes {
+            out.push((p, slot));
+        }
+    }
+    out
+}
+
+fn on_system_path(p: &Path) -> bool {
+    super::sandbox::SYSTEM_PATHS
+        .iter()
+        .any(|s| p.starts_with(s))
+}
+
+/// The account's application directories: sockets in them belong to an app.
 pub fn app_dirs(state_dir: &Path) -> Vec<PathBuf> {
     crate::sys::state::list_app_names(state_dir)
         .iter()
@@ -418,64 +591,89 @@ pub fn app_dirs(state_dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// How a socket enters the sandbox.
-#[derive(Debug, PartialEq)]
-enum MountKind<'a> {
-    /// The whole directory: under `/run`, with no other socket that is not
-    /// allowed. Survives the service restarting and recreating the socket.
-    Dir(&'a Path),
-    /// Just the file: the directory holds more (MariaDB's datadir, the
-    /// account's Redis data) or other sockets.
-    File(&'a Path),
-}
-
-fn mount_kind<'a>(real: &'a Path, granted: &HashSet<&Path>) -> MountKind<'a> {
-    let Some(dir) = real.parent() else {
-        return MountKind::File(real);
-    };
-    if !dir.starts_with("/run") || dir == Path::new("/run") {
-        return MountKind::File(real);
-    }
-    let only_allowed = std::fs::read_dir(dir).is_ok_and(|rd| {
-        rd.flatten().all(|e| {
-            let p = e.path();
-            !e.file_type().is_ok_and(|t| t.is_socket()) || granted.contains(p.as_path())
-        })
-    });
-    if only_allowed {
-        MountKind::Dir(dir)
-    } else {
-        MountKind::File(real)
-    }
-}
-
-/// The bwrap arguments for the granted sockets. Read-only: the kernel does not
-/// refuse `connect()` on a read-only mount (the refusal applies to files,
-/// directories and links), and the app cannot delete or swap the socket.
+/// Directories of refused services that a system path brings along.
 ///
-/// Before them, covers with `/dev/null` every listening socket that would
-/// reach the app riding along with a system path mounted whole — `/usr` brings
-/// `/usr/local/directadmin` and `/usr/local/lsws*`, with DA's and the web
-/// server's control sockets. Covered, `connect()` is refused.
-pub fn bwrap_args(granted: &[Granted]) -> Vec<PathBuf> {
-    let reais: HashSet<&Path> = granted.iter().map(|g| g.real.as_path()).collect();
-    let mut mounted: HashSet<PathBuf> = HashSet::new();
+/// `/usr` comes in whole, and with it `/usr/local/directadmin` and
+/// `/usr/local/lsws*`, control sockets included. Covering each socket was not
+/// enough: the cover sits on the file, and falls with it when the service
+/// restarts and recreates the socket — the new one was then reachable.
+fn refused_dirs() -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    for r in REFUSED.iter().filter(|r| on_system_path(Path::new(r))) {
+        let Some(prefix) = r.strip_suffix('*') else {
+            out.push(PathBuf::from(r));
+            continue;
+        };
+        let parent = Path::new(prefix).parent().unwrap_or_else(|| Path::new("/"));
+        out.extend(
+            std::fs::read_dir(parent)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.to_string_lossy().starts_with(prefix)),
+        );
+    }
+    out.retain(|p| crate::sys::fs::is_real_dir(p));
+    out.sort();
+    // One inside another is covered by the outer one.
+    let mut top: Vec<PathBuf> = Vec::new();
+    for p in out {
+        if !top.iter().any(|t| p.starts_with(t)) {
+            top.push(p);
+        }
+    }
+    top
+}
+
+/// The bwrap arguments for what the app reaches — and for hiding what it must
+/// not.
+///
+/// The directories of refused services are replaced by empty ones, and any
+/// other listening socket on a mounted system path is covered with `/dev/null`:
+/// `connect()` is refused. Then come the sockets, read-only: the kernel does
+/// not refuse `connect()` for that, and the app cannot delete or swap them.
+pub fn bwrap_args(reach: &Reach) -> Vec<PathBuf> {
     let mut args: Vec<PathBuf> = Vec::new();
-    let tabela = std::fs::read_to_string("/proc/net/unix").unwrap_or_default();
-    let reais_em_escuta = listening_sockets(&tabela)
+
+    let dirs = refused_dirs();
+    for d in &dirs {
+        args.extend(["--tmpfs".into(), d.clone()]);
+    }
+    // The Node loader lives in the plugin, under a directory just hidden.
+    let lib = Path::new(PLUGIN_PATH).join("lib");
+    if lib.is_dir() {
+        args.extend(["--ro-bind".into(), lib.clone(), lib]);
+    }
+    for d in &dirs {
+        args.extend(["--remount-ro".into(), d.clone()]);
+    }
+
+    let granted: HashSet<&Path> = reach.granted.iter().map(|g| g.real.as_path()).collect();
+    let table = std::fs::read_to_string("/proc/net/unix").unwrap_or_default();
+    let listening = listening_sockets(&table)
         .into_iter()
         .map(|(_, p)| std::fs::canonicalize(&p).unwrap_or(p));
-    for p in hidden(reais_em_escuta, &reais, &super::sandbox::SYSTEM_PATHS) {
-        args.extend(["--ro-bind".into(), PathBuf::from("/dev/null"), p]);
-    }
-    for g in granted {
-        let source = match mount_kind(&g.real, &reais) {
-            MountKind::Dir(d) | MountKind::File(d) => d.to_path_buf(),
-        };
-        if mounted.insert(source.clone()) {
-            args.extend(["--ro-bind".into(), source.clone(), source]);
+    for p in hidden(listening, &granted, &super::sandbox::SYSTEM_PATHS) {
+        if !dirs.iter().any(|d| p.starts_with(d)) {
+            args.extend(["--ro-bind".into(), PathBuf::from("/dev/null"), p]);
         }
-        if g.announced != g.real && mounted.insert(g.announced.clone()) {
+    }
+
+    if let Some(hub) = &reach.hub {
+        args.extend(["--ro-bind".into(), hub.dir.clone(), hub.dir.clone()]);
+        for (path, slot) in &hub.links {
+            args.extend(["--symlink".into(), hub.dir.join(slot), path.clone()]);
+        }
+        return args;
+    }
+
+    let mut mounted: HashSet<&Path> = HashSet::new();
+    for g in &reach.granted {
+        if mounted.insert(&g.real) {
+            args.extend(["--ro-bind".into(), g.real.clone(), g.real.clone()]);
+        }
+        if g.announced != g.real && mounted.insert(&g.announced) {
             args.extend(["--symlink".into(), g.real.clone(), g.announced.clone()]);
         }
     }
@@ -783,13 +981,87 @@ mod tests {
         assert!(!reais.contains(&p("home/alheio.sock").as_path()));
     }
 
+    /// An app binding a system path inside its sandbox shows up with that same
+    /// path; it must not hide that root serves the real one.
     #[test]
-    fn mounts_dir_only_in_run_without_foreign_sockets() {
-        let none = HashSet::new();
-        let p = Path::new("/var/lib/mysql/mysql.sock");
-        assert_eq!(mount_kind(p, &none), MountKind::File(p));
-        let p = Path::new("/run/x.sock");
-        assert_eq!(mount_kind(p, &none), MountKind::File(p));
+    fn root_wins_when_a_path_appears_twice() {
+        let p = PathBuf::from("/run/algo/root.sock");
+        for order in [[Some(0), Some(1500)], [Some(1500), Some(0)]] {
+            let inv = Inventory::merge(order.into_iter().map(|u| (p.clone(), u)));
+            assert_eq!(refusal(&p, &inv), Some(Refusal::ServedByRoot));
+        }
+        let inv = Inventory::merge([None, Some(27)].into_iter().map(|u| (p.clone(), u)));
+        assert_eq!(inv.server_of(&p), Some(27));
+    }
+
+    /// A service that is down still gets its link; paths where a link would
+    /// clash with another mount are left out, or bwrap refuses to start.
+    #[test]
+    fn links_cover_absent_sockets_and_avoid_clashes() {
+        let p = |s: &str| PathBuf::from(s);
+        let granted = [Granted {
+            real: p("/run/mysql/mysql.sock"),
+            announced: p("/var/lib/mysql/mysql.sock"),
+            origin: Origin::Builtin,
+        }];
+        let links = build_links(
+            vec![
+                p("/run/postgresql/.s.PGSQL.5432"),
+                p("/usr/local/servico/x.sock"),
+                p("/home/bob/apps/api/own.sock"),
+                p("/home/bob"),
+                p("/run/postgresql/.s.PGSQL.5432/abaixo"),
+                p("/run/../etc/x.sock"),
+                p("relativo.sock"),
+            ],
+            &granted,
+            &[p("/home/bob/apps/api")],
+        );
+        let slot = |s: &str| super::super::sockhub::slot_name(Path::new(s));
+        assert_eq!(
+            links,
+            [
+                (
+                    p("/run/postgresql/.s.PGSQL.5432"),
+                    slot("/run/postgresql/.s.PGSQL.5432")
+                ),
+                (
+                    p("/var/lib/mysql/mysql.sock"),
+                    slot("/var/lib/mysql/mysql.sock")
+                ),
+                // The real path leads to the same slot.
+                (
+                    p("/run/mysql/mysql.sock"),
+                    slot("/var/lib/mysql/mysql.sock")
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn hub_enters_as_a_directory_with_links() {
+        let reach = Reach {
+            granted: Vec::new(),
+            hub: Some(Hub {
+                dir: "/run/selynt-sockets/1500".into(),
+                links: vec![("/tmp/mysql.sock".into(), "abc".into())],
+            }),
+        };
+        let all: Vec<String> = bwrap_args(&reach)
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            all[all.len() - 6..],
+            [
+                "--ro-bind",
+                "/run/selynt-sockets/1500",
+                "/run/selynt-sockets/1500",
+                "--symlink",
+                "/run/selynt-sockets/1500/abc",
+                "/tmp/mysql.sock"
+            ]
+        );
     }
 
     /// A socket riding along on a mounted system path is covered; the granted
@@ -818,11 +1090,14 @@ mod tests {
 
     #[test]
     fn link_is_recreated_for_announced_path() {
-        let g = [Granted {
-            real: "/srv/db.sock".into(),
-            announced: "/var/lib/mysql/mysql.sock".into(),
-            origin: Origin::Builtin,
-        }];
+        let g = Reach {
+            granted: vec![Granted {
+                real: "/srv/db.sock".into(),
+                announced: "/var/lib/mysql/mysql.sock".into(),
+                origin: Origin::Builtin,
+            }],
+            hub: None,
+        };
         // The first arguments may be covers for the sockets of the machine
         // running the test; what matters here is the end.
         let todos: Vec<String> = bwrap_args(&g)

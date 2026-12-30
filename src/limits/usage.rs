@@ -407,6 +407,15 @@ pub fn ensure_slice_cap(username: &str, da: DaLimits) {
 /// the panel.
 const ACCOUNT_CPU_WEIGHT: u32 = 100;
 
+/// Processes and threads the whole account may have at once.
+///
+/// Without a ceiling, a fork bomb in one app fills the process table and
+/// takes the server down with it — the web server and the panel included.
+pub const ACCOUNT_TASKS_MAX: u32 = 2048;
+/// The same, for one app or one command. Node runs with a dozen threads, and
+/// a build with parallel compilers stays well under this.
+pub const APP_TASKS_MAX: u32 = 512;
+
 /// Properties of the account's slice: memory and CPU.
 ///
 /// `CPUQuota` comes from `DirectAdmin` when the account has a quota; without
@@ -419,6 +428,7 @@ fn slice_properties(da: DaLimits) -> Vec<String> {
             |b| format!("MemoryMax={b}"),
         ),
         format!("CPUWeight={ACCOUNT_CPU_WEIGHT}"),
+        format!("TasksMax={ACCOUNT_TASKS_MAX}"),
         da.cpu_quota_percent
             .map_or_else(|| "CPUQuota=".to_string(), |p| format!("CPUQuota={p}%")),
     ]
@@ -491,7 +501,15 @@ mod slice_property_tests {
     #[test]
     fn without_quota_the_weight_is_still_set() {
         let p = slice_properties(DaLimits::default());
-        assert_eq!(p, ["MemoryMax=infinity", "CPUWeight=100", "CPUQuota="]);
+        assert_eq!(
+            p,
+            [
+                "MemoryMax=infinity",
+                "CPUWeight=100",
+                "TasksMax=2048",
+                "CPUQuota="
+            ]
+        );
     }
 
     #[test]
@@ -500,6 +518,14 @@ mod slice_property_tests {
             memory_max: Some(536_870_912),
             cpu_quota_percent: Some(50),
         });
-        assert_eq!(p, ["MemoryMax=536870912", "CPUWeight=100", "CPUQuota=50%"]);
+        assert_eq!(
+            p,
+            [
+                "MemoryMax=536870912",
+                "CPUWeight=100",
+                "TasksMax=2048",
+                "CPUQuota=50%"
+            ]
+        );
     }
 }
